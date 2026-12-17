@@ -1,0 +1,101 @@
+-- zhu CRM schema -- 2026-12-17
+CREATE DATABASE IF NOT EXISTS zhu_crm CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE zhu_crm;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(64) NOT NULL UNIQUE,
+  displayname VARCHAR(128) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('owner','member') NOT NULL DEFAULT 'member',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 联系人扩展元数据，uid = Baikal vCard 的 UID
+CREATE TABLE IF NOT EXISTS contact_meta (
+  uid VARCHAR(64) NOT NULL PRIMARY KEY,
+  owner_id INT NOT NULL,
+  visibility ENUM('private','shared') NOT NULL DEFAULT 'private',
+  starred TINYINT(1) NOT NULL DEFAULT 0,
+  note TEXT,
+  note_blocks TEXT,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 交流记录：谁、何时、以何种方式、跟哪个联系人、聊了什么
+CREATE TABLE IF NOT EXISTS interactions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uid VARCHAR(64) NOT NULL,
+  author_id INT NOT NULL,
+  kind ENUM('call','meeting','wechat','email','visit','note') NOT NULL DEFAULT 'note',
+  content TEXT NOT NULL,
+  happened_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (author_id) REFERENCES users(id),
+  INDEX idx_uid (uid), INDEX idx_happened (happened_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 人物关系（旁路图数据），uid_a/uid_b 为 vCard UID
+CREATE TABLE IF NOT EXISTS relationships (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uid_a VARCHAR(64) NOT NULL,
+  uid_b VARCHAR(64) NOT NULL,
+  label VARCHAR(64) NOT NULL DEFAULT '关系',
+  author_id INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uniq_pair (uid_a, uid_b, label),
+  FOREIGN KEY (author_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 共同资产：合同/订单/拜访等结构化记录
+CREATE TABLE IF NOT EXISTS deals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uid VARCHAR(64),
+  author_id INT NOT NULL,
+  kind ENUM('contract','order','visit','asset') NOT NULL DEFAULT 'contract',
+  title VARCHAR(255) NOT NULL,
+  amount DECIMAL(14,2) DEFAULT NULL,
+  status VARCHAR(64) DEFAULT NULL,
+  detail TEXT,
+  visibility ENUM('private','shared') NOT NULL DEFAULT 'shared',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (author_id) REFERENCES users(id),
+  INDEX idx_uid (uid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 文件附件：合同 / 报销单 / 保证书 / 相关图片（存独立文件，DB 记元数据）
+CREATE TABLE IF NOT EXISTS attachments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uid VARCHAR(64) NOT NULL,
+  orig_name VARCHAR(255) NOT NULL,
+  stored_name VARCHAR(128) NOT NULL,
+  mime VARCHAR(128) DEFAULT '',
+  size INT DEFAULT 0,
+  kind VARCHAR(32) DEFAULT '其他',
+  note VARCHAR(255) DEFAULT '',
+  uploaded_by INT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_uid (uid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 日程镜像：网页读这里快，权威数据在 baikal.calendarobjects（iCalendar），DAVx5 同步手机
+CREATE TABLE IF NOT EXISTS events_index (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  obj_id INT NOT NULL,
+  uid VARCHAR(128) NOT NULL UNIQUE,
+  title VARCHAR(255) NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  all_day TINYINT(1) DEFAULT 0,
+  location VARCHAR(255) DEFAULT '',
+  description TEXT,
+  reminder_min INT DEFAULT 15,
+  contact_uids TEXT,
+  etag VARCHAR(64),
+  rrule VARCHAR(255) DEFAULT NULL,
+  rrule_until DATETIME DEFAULT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_start (starts_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

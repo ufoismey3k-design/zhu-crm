@@ -1,0 +1,5 @@
+# secrets & runtime
+.env
+*.log
+# local
+.DS_Store

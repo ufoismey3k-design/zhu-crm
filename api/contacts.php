@@ -1,0 +1,186 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/config.php';
+header('Content-Type: application/json; charset=utf-8');
+$u = require_user();
+
+$action = $_GET['action'] ?? 'list';
+
+// Normalize private memo: JSON array of {label,text}, or legacy plain text -> one block
+function decode_notes(?string $raw, ?string $legacy = null): array {
+    $raw = (string)$raw;
+    if ($raw !== '') {
+        $d = json_decode($raw, true);
+        if (is_array($d) && $d) {
+            $out = [];
+            foreach ($d as $b) {
+                if (!is_array($b)) continue;
+                $out[] = ['label' => (string)($b['label'] ?? ''), 'text' => (string)($b['text'] ?? '')];
+            }
+            if ($out) return $out;
+        }
+    }
+    // fall back to legacy plain-text note
+    $legacy = (string)($legacy ?? '');
+    return [['label' => '备注', 'text' => $legacy]];
+}
+
+// GET list: read from contacts_index mirror (fast) — Baikal vCards are synced in background.
+// Server-side pagination: pass page & pageSize to receive only one slice (tiny payload).
+// Backward compatible: no page param => full list (old contract).
+if ($action === 'list') {
+    $q = trim($_GET['q'] ?? '');
+    $cat = trim($_GET['cat'] ?? '');
+    $scope = $_GET['scope'] ?? 'all'; // all|shared|mine|starred
+    $paged = isset($_GET['page']);
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $pageSize = max(1, min(500, (int)($_GET['pageSize'] ?? 50)));
+
+    // Owner display names — small table, load once (mirror doesn't store owner_name)
+    $ownerNames = [];
+    foreach (db()->query('SELECT id, displayname FROM users') as $usr) {
+        $ownerNames[(int)$usr['id']] = $usr['displayname'];
+    }
+
+    // Mirror is authoritative for list. Join contact_meta only for owner_id.
+    $sort = (($_GET['sort'] ?? 'card') === 'name') ? 'i.name' : 'i.card_id';
+    $rows = db()->query(
+        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, m.owner_id
+         FROM contacts_index i
+         LEFT JOIN contact_meta m ON m.uid = i.uid
+         ORDER BY ' . $sort
+    )->fetchAll();
+
+    $matched = [];  // full contact objects for ALL matches (only slice is json-encoded to client)
+    $cats = [];
+    foreach ($rows as $r) {
+        // Cheap filters from mirror columns BEFORE decoding the big full_json
+        if ($scope === 'shared' && $r['visibility'] !== 'shared') continue;
+        if ($scope === 'mine' && (int)($r['owner_id'] ?? 0) !== (int)$u['id']) continue;
+        if ($scope === 'starred' && !(int)$r['starred']) continue;
+        if ($q !== '' && mb_stripos((string)$r['search_blob'], $q) === false) continue;
+        if ($cat !== '' && !in_array($cat, explode(',', (string)$r['categories']), true)) continue;
+
+        $c = json_decode((string)$r['full_json'], true);
+        if (!is_array($c) || ($c['uid'] ?? '') === '') continue;
+        // Overlay fields that live outside the vCard mirror
+        $c['visibility'] = $r['visibility'];
+        $c['owner_id']   = $r['owner_id'] !== null ? (int)$r['owner_id'] : 0;
+        $c['starred']    = (int)$r['starred'];
+        $c['note']       = $r['note_meta'] ?? ''; // list contract: note = private CRM memo
+        $c['owner_name'] = $ownerNames[$c['owner_id']] ?? '';
+        unset($c['photo']); // never ship base64 photos in list payload (detail/get still has it)
+        $matched[] = $c;
+        foreach ($c['categories'] ?? [] as $x) $cats[$x] = ($cats[$x] ?? 0) + 1;
+    }
+    arsort($cats);
+
+    $total = count($matched);
+    $pages = max(1, (int)ceil($total / $pageSize));
+    if ($paged) {
+        $start = ($page - 1) * $pageSize;
+        $slice = array_slice($matched, $start, $pageSize);
+        json_out([
+            'contacts' => $slice,
+            'categories' => $cats,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+        ]);
+    }
+    // legacy full-list contract (no page param)
+    json_out(['contacts' => $matched, 'categories' => $cats, 'total' => $total]);
+}
+
+// GET quick search — tiny payload for autocomplete (uid/name/org/phone only)
+if ($action === 'qs') {
+    $q = trim($_GET['q'] ?? '');
+    if ($q === '') json_out(['items' => []]);
+    $st = db()->prepare('SELECT uid, name, org, first_phone FROM contacts_index
+                         WHERE name LIKE ? OR search_blob LIKE ?
+                         ORDER BY (name LIKE ?) DESC, name LIMIT 12');
+    $like = '%' . $q . '%';
+    $st->execute([$like, $like, $like]);
+    $items = [];
+    foreach ($st->fetchAll() as $r) {
+        $items[] = [
+            'uid' => $r['uid'],
+            'name' => $r['name'],
+            'org' => $r['org'],
+            'tel' => $r['first_phone'],
+        ];
+    }
+    json_out(['items' => $items]);
+}
+
+// GET sync status — lets the UI show "已同步 / 同步中"
+if ($action === 'sync_status') {
+    $s = db()->query('SELECT last_run, last_changed, total, status, duration_ms FROM sync_status WHERE id=1')->fetch();
+    json_out([
+        'ok'           => true,
+        'last_run'     => $s['last_run'] ?? null,
+        'last_changed' => $s['last_changed'] ?? null,
+        'total'        => (int)($s['total'] ?? 0),
+        'status'       => $s['status'] ?? 'never',
+        'duration_ms'  => (int)($s['duration_ms'] ?? 0),
+    ]);
+}
+
+// GET one contact with interactions/deals
+if ($action === 'get') {
+    $uid = $_GET['uid'] ?? '';
+    $st = db('baikal')->prepare('SELECT id, carddata, etag FROM cards WHERE id = ?');
+    $st->execute([(int)($_GET['id'] ?? 0)]);
+    $r = $st->fetch();
+    if (!$r) json_out(['error' => 'not found'], 404);
+    $c = vcard_to_contact(parse_vcard((string)$r['carddata']), (int)$r['id']);
+    $c['etag'] = (string)($r['etag'] ?? ''); // for optimistic-lock conflict detection on save
+    $st = db()->prepare('SELECT * FROM contact_meta WHERE uid = ?');
+    $st->execute([$c['uid']]);
+    $m = $st->fetch();
+    $c['visibility'] = $m['visibility'] ?? 'private';
+    $c['starred'] = $m ? (int)$m['starred'] : 0;
+    // c['note'] stays as vCard NOTE (syncs to phone); meta note is private
+    $c['note_meta'] = $m['note'] ?? '';
+    $c['note_blocks'] = decode_notes($m['note_blocks'] ?? null, $m['note'] ?? null);
+
+    $st = db()->prepare('SELECT i.*, u.displayname AS author FROM interactions i JOIN users u ON u.id=i.author_id WHERE i.uid=? ORDER BY i.happened_at DESC');
+    $st->execute([$c['uid']]);
+    $c['interactions'] = $st->fetchAll();
+
+    $st = db()->prepare('SELECT d.*, u.displayname AS author FROM deals d JOIN users u ON u.id=d.author_id WHERE d.uid=? ORDER BY d.created_at DESC');
+    $st->execute([$c['uid']]);
+    $c['deals'] = $st->fetchAll();
+
+    json_out(['contact' => $c]);
+}
+
+// POST update meta (visibility/star/note)
+if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $in = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $uid = $in['uid'] ?? '';
+    if (!$uid) json_out(['error' => 'uid required'], 400);
+    $vis = in_array($in['visibility'] ?? '', ['private', 'shared'], true) ? $in['visibility'] : 'private';
+    $star = !empty($in['starred']) ? 1 : 0;
+    $note = (string)($in['note'] ?? '');
+    // structured memo blocks: sanitize {label,text}[] -> JSON
+    $blocks = $in['note_blocks'] ?? null;
+    $noteBlocks = null;
+    if (is_array($blocks)) {
+        $clean = [];
+        foreach ($blocks as $b) {
+            if (!is_array($b)) continue;
+            $label = trim((string)($b['label'] ?? ''));
+            $text = (string)($b['text'] ?? '');
+            if ($label === '' && trim($text) === '') continue; // skip empty blocks
+            $clean[] = ['label' => mb_substr($label, 0, 40), 'text' => $text];
+        }
+        $noteBlocks = $clean ? json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '';
+        // keep legacy note column as a plain-text concatenation for compatibility
+        $note = implode("\n", array_map(fn($b) => ($b['label'] ? $b['label'] . '：' : '') . $b['text'], $clean));
+    }
+    $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred, note, note_blocks) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE visibility=VALUES(visibility), starred=VALUES(starred), note=VALUES(note), note_blocks=IFNULL(VALUES(note_blocks), note_blocks)');
+    $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
+    mirror_update_meta($uid); // keep list mirror in sync immediately
+    json_out(['ok' => true]);
+}
