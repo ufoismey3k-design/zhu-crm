@@ -293,17 +293,8 @@ function mirror_refresh_card(int $cardId): string {
     $uid = $c['uid'];
     if ($uid === '') return '';
 
-    // Star is single-sourced from the vCard: keep contact_meta.starred in sync
-    // with X-OPPO-STARRED so phone-side star changes show up in the web 置顶栏.
-    $vstar = vcard_starred($parsed);
-    $ms = db()->prepare('SELECT starred FROM contact_meta WHERE uid=?');
-    $ms->execute([$uid]);
-    $curStar = $ms->fetchColumn();
-    if ($curStar === false) {
-        db()->prepare('INSERT INTO contact_meta (uid, owner_id, starred) VALUES (?,?,?)')->execute([$uid, $ownerId, $vstar]);
-    } elseif ((int)$curStar !== $vstar) {
-        db()->prepare('UPDATE contact_meta SET starred=? WHERE uid=?')->execute([$vstar, $uid]);
-    }
+    // Star is web-only (OPPO/DAVx5 don't transmit star state in vCard).
+    // Do NOT overwrite contact_meta.starred from the card here.
 
     $mm = db()->prepare('SELECT visibility, starred, note FROM contact_meta WHERE uid=?');
     $mm->execute([$uid]);

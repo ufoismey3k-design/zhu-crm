@@ -59,19 +59,10 @@ foreach ($cards as $row) {
     $starred = $m ? (int)$m['starred'] : 0;
     $noteMeta = $m['note'] ?? null;
 
-    // Star is authoritative in the vCard (X-OPPO-STARRED). When the phone
-    // toggles a star, the card's etag changes and we reach here — sync it
-    // back into contact_meta so the web 置顶栏 follows the phone.
-    $vstar = vcard_starred($card);
-    if ($vstar !== $starred) {
-        $ownerStmt = $crm->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
-        $ownerStmt->execute([$uid]);
-        $cardOwner = (int)($ownerStmt->fetchColumn() ?: ($m['owner_id'] ?? 1));
-        $crm->prepare('INSERT INTO contact_meta (uid, owner_id, starred) VALUES (?,?,?) ON DUPLICATE KEY UPDATE starred=VALUES(starred)')
-            ->execute([$uid, $cardOwner, $vstar]);
-        $starred = $vstar;
-        if ($m) $metas[$uid]['starred'] = $vstar;
-    }
+    // NOTE: Star is web-only. OPPO/DAVx5 do NOT carry star state in vCard
+    // (verified: phone-starred contacts upload with no X-OPPO-STARRED field),
+    // so we must NOT overwrite contact_meta.starred from vCard here — doing so
+    // would silently wipe the user's web 置顶栏 stars on every sync.
 
     $firstPhone = $c['tel'][0]['number'] ?? '';
     $searchParts = array_merge(

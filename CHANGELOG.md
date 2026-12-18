@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-19（续 9）
+
+### 星标改为纯网页功能（OPPO/DAVx⁵ 限制）
+
+- 决定性取证：用户在 OPPO 联系人里给"手机新加的测试人员2"点了星标、保存到 DAVx⁵ 通讯录，DAVx⁵ 上传的 vCard（PRODID: DAVx5/ez-vcard）里**完全没有任何星标字段**。证明 OPPO 星标存在手机本地数据库（Contacts.STARRED），不写进 vCard，DAVx⁵ 搬不动。
+- 结论：星标双向同步走 vCard 这条路不成立（OPPO 封闭生态限制，非代码 bug）。
+- 调整：星标改为**纯网页功能**——只驱动网页「★ 星标置顶栏」，不再写 vCard（`set_vcard_star_by_uid` 调用移除），也不再从 vCard 回填（rebuild_index / mirror_refresh_card 的回填逻辑移除，否则每次同步会清掉 web 星标）。
+- 清理：删除测试期间人工写入的 5 张卡的 X-OPPO-STARRED 字段，bump synctoken 让手机拿干净版本。
+- 回归：全量重建 1661 张后 web 星标仍 5 人（不再被清）、vCard 假星标残留 0、网站 200。
+
 ## 2026-12-19（续 8）
 
 ### 星标写入 vCard 保留原换行格式
