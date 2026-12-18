@@ -365,7 +365,11 @@ function set_vcard_star_by_uid(string $uid, int $starred): bool {
     }
     if (!$found) return false;
 
-    $raw = str_replace(["\r\n", "\r"], "\n", (string)$found['carddata']);
+    $orig = (string)$found['carddata'];
+    // Preserve the card's original line ending — don't reformat the whole vCard,
+    // that causes cosmetic churn and may make DAVx5/the phone drop custom fields.
+    $eol = (strpos($orig, "\r\n") !== false) ? "\r\n" : "\n";
+    $raw = str_replace(["\r\n", "\r"], "\n", $orig);
     $lines = explode("\n", $raw);
     $out = [];
     $hasStar = false;
@@ -380,7 +384,7 @@ function set_vcard_star_by_uid(string $uid, int $starred): bool {
         }
         $out[] = $ln;
     }
-    $newRaw = implode("\r\n", $out) . "\r\n";
+    $newRaw = implode($eol, $out) . $eol;
     $etag = md5($newRaw);
     $bak->prepare('UPDATE cards SET carddata=?, etag=?, lastmodified=?, size=? WHERE id=?')
         ->execute([$newRaw, $etag, time(), strlen($newRaw), $found['id']]);

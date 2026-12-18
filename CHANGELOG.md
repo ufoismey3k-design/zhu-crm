@@ -4,6 +4,14 @@
 
 ---
 
+## 2026-12-19（续 8）
+
+### 星标写入 vCard 保留原换行格式
+
+- 排查 web 加星标传不到手机：`set_vcard_star_by_uid()` 写入时把整张 vCard 的换行从原格式改成 CRLF，造成整卡重排，DAVx⁵ 规范化时可能丢掉 X-OPPO-STARRED 自定义字段。
+- 修复：写入星标时保留卡片原换行（探测 CRLF/LF），不再重排整卡。
+- 重设梁富骏卡验证：synctoken 1739→1740、etag=md5(carddata)、变更记录 operation=2、卡内 X-OPPO-STARRED:1 存在——服务器侧链路完整。待手机端 DAVx⁵ 同步验证 OPPO App 是否认 DAV 渠道的该字段。
+
 ## 2026-12-19（续 7）
 
 ### ETag + 内容指纹双校验（借鉴 nametag）
