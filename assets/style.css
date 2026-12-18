@@ -409,3 +409,7 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .arch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;background:var(--card)}
 .arch-info{flex:1;min-width:0}
 .arch-acts{display:flex;gap:6px;flex-shrink:0}
+
+/* ===== Shared contacts ===== */
+.silent-user{background:var(--secondary);border:1px solid var(--border);border-radius:7px;color:var(--foreground);padding:5px 8px;font-size:12px}
+#sharedList .contact-grid{margin-top:14px}

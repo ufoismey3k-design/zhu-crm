@@ -141,10 +141,12 @@
     if (name === 'deals') loadDeals();
     if (name === 'timeline') loadTimeline();
     if (name === 'calendar') loadCalendar();
+    if (name === 'shared') loadShared();
   }
 
   function bindTabs() {
     $$('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+    if ($('#sharedRefresh')) $('#sharedRefresh').onclick = loadShared;
   }
 
   // ---------- contacts ----------
@@ -257,7 +259,7 @@
           <button class="btn-sm" id="editBtn">${edit ? '✕ 取消编辑' : '✎ 编辑资料'}</button>
           ${!edit ? `<button class="btn-sm" id="expandBtn">⤢ 放大</button>` : ''}
           <label class="btn-sm upload-label">📷 照片<input type="file" id="photoInput" accept="image/*" hidden></label>
-          ${!edit ? `<button class="btn-sm" id="mergeBtn" title="把其他人合并进这个联系人">⊕ 合并</button><button class="btn-sm" id="delContactBtn" style="color:var(--red)">✕ 删除</button>` : ''}
+          ${!edit ? `<button class="btn-sm" id="shareBtn" title="共享到公共联系人池">⇄ 共享</button><button class="btn-sm" id="mergeBtn" title="把其他人合并进这个联系人">⊕ 合并</button><button class="btn-sm" id="delContactBtn" style="color:var(--red)">✕ 删除</button>` : ''}
         </div>
       </div>`;
 
@@ -593,6 +595,7 @@
     $('#editBtn').onclick = () => attemptLeave(() => renderDetail(true));
     if ($('#delContactBtn')) $('#delContactBtn').onclick = deleteCurrentContact;
     if ($('#mergeBtn')) $('#mergeBtn').onclick = openMergeContact;
+    if ($('#shareBtn')) $('#shareBtn').onclick = shareCurrentContact;
     const saveTags = async (cats) => {
       const r = await post('tags.php', { id: c.id, uid: c.uid, categories: cats });
       if (r.ok) { c.categories = cats; toast('标签已同步到手机'); openContact(c.id, true); }
@@ -999,6 +1002,118 @@
     if (big) setTimeout(() => openBig(currentContact), 50);
   }
 
+  // ---------- shared contacts (public pool) ----------
+  function shareCurrentContact() {
+    const c = currentContact; if (!c) return;
+    $('#modalBox').className = 'modal';
+    $('#modalBox').innerHTML = `
+      <h3>⇄ 共享到公共池</h3>
+      <p class="muted" style="margin-bottom:12px">把「${esc(c.name)}」变成公共档案。你手机里的联系人和称呼不会变，共享的只是网页端的备注、日程和交流记录。</p>
+      <label class="field"><span>公共显示名</span><input id="shLabel" value="${esc(c.name)}" placeholder="共有人看到的名字，建议用中性称呼"></label>
+      <p class="muted" style="font-size:11px">共享依据：电话 ${esc((c.tel || []).map(t => t.number).join('、') || '无')}。没有电话无法建立公共档案。</p>
+      <div class="modal-actions"><button class="btn-sm" id="shCancel">取消</button><button class="btn-gold" id="shGo" style="width:auto">建立公共档案</button></div>`;
+    $('#modalMask').hidden = false;
+    $('#shCancel').onclick = () => { $('#modalMask').hidden = true; };
+    $('#shGo').onclick = async () => {
+      const r = await post('shared.php?action=create', { card_id: c.id, label: $('#shLabel').value.trim() });
+      if (r.ok && r.data.ok) {
+        $('#modalMask').hidden = true;
+        toast('公共档案已建立');
+        openSharedPerson(r.data.id);
+      } else toast((r.data && r.data.error) || '建立失败');
+    };
+  }
+
+  async function loadShared() {
+    const r = await api('shared.php?action=list');
+    const items = (r.data && r.data.items) || [];
+    $('#sharedCount').textContent = `${items.length} 位共享联系人`;
+    if (!items.length) {
+      $('#sharedList').innerHTML = '<div class="muted" style="padding:20px">还没有共享联系人。在联系人详情页点「⇄ 共享」把某人加入公共池。</div>';
+      return;
+    }
+    $('#sharedList').innerHTML = '<div class="contact-grid">' + items.map(p => {
+      const phones = JSON.parse(p.phones || '[]');
+      return `<div class="contact-card" data-pid="${p.id}">
+        <div class="c-avatar">${esc(initial(p.label))}</div>
+        <div class="c-name">${esc(p.label)}</div>
+        <div class="c-org">${esc(phones.join(' · '))}</div>
+        <div class="c-tags"><span class="t">${p.status === 'silent' ? '沉默' : '共享中'}</span></div>
+      </div>`;
+    }).join('') + '</div>';
+    $$('#sharedList .contact-card').forEach(el => el.onclick = () => openSharedPerson(+el.dataset.pid));
+  }
+
+  async function openSharedPerson(pid) {
+    const r = await api('shared.php?action=get&person_id=' + pid);
+    if (!r.ok) { toast((r.data && r.data.error) || '载入失败'); return; }
+    const p = r.data.person;
+    const members = p.members.map(m => `<span class="t">${esc(m.displayname)}${m.role === 'owner' ? ' · 所有人' : ''}</span>`).join('');
+    const contents = p.content.map(c => `
+      <div class="log-item"><span class="log-kind">${esc(c.kind === 'note' ? '备注' : c.kind === 'event' ? '日程' : '交流')}</span>${esc(c.content)}
+        <div class="log-meta">${esc(c.author_name || '')} · ${esc(c.created_at)}</div></div>`).join('') || '<div class="muted">还没有共享内容</div>';
+    $('#modalBox').className = 'modal';
+    $('#modalBox').innerHTML = `
+      <h3>⇄ ${esc(p.label)}</h3>
+      <p class="muted" style="font-size:11px;margin-bottom:8px">共有人：${members || '无'}</p>
+      <div class="set-divider"></div>
+      <div style="max-height:260px;overflow:auto">${contents}</div>
+      <div class="set-divider"></div>
+      <label class="field"><span>添加共享内容（会署名）</span><select id="scKind"><option value="note">备注</option><option value="event">日程</option><option value="interaction">交流记录</option></select></label>
+      <textarea id="scText" rows="2" placeholder="写下关于这个人的信息，共有人都能看到"></textarea>
+      <button class="btn-sm" id="scAdd" style="margin-top:6px">添加</button>
+      <div class="set-divider"></div>
+      ${p.my_status === 'active' ? `<button class="btn-sm" id="scShare">+ 分享给其他人</button> <button class="btn-sm" id="scUnlink" style="color:var(--red)">退出共享</button>` : ''}
+      <div class="modal-actions"><button class="btn-gold" id="scDone" style="width:auto">完成</button></div>`;
+    $('#modalMask').hidden = false;
+    $('#scDone').onclick = () => { $('#modalMask').hidden = true; loadShared(); };
+    $('#scAdd').onclick = async () => {
+      const content = $('#scText').value.trim();
+      if (!content) { toast('请填写内容'); return; }
+      const rr = await post('shared.php?action=content', { person_id: pid, kind: $('#scKind').value, content });
+      if (rr.ok && rr.data.ok) { toast('已添加'); openSharedPerson(pid); }
+      else toast((rr.data && rr.data.error) || '添加失败');
+    };
+    if ($('#scShare')) $('#scShare').onclick = () => openSharePicker(pid);
+    if ($('#scUnlink')) $('#scUnlink').onclick = async () => {
+      if (!confirm('退出这个公共档案？你手机里的联系人不会受影响，档案会保留给其他共有人。')) return;
+      const rr = await post('shared.php?action=unlink', { person_id: pid });
+      if (rr.ok && rr.data.ok) { toast('已退出共享'); $('#modalMask').hidden = true; loadShared(); }
+    };
+  }
+
+  async function openSharePicker(pid) {
+    const ur = await api('shared.php?action=users');
+    const users = (ur.data && ur.data.items || []).filter(x => +x.id !== me.id);
+    $('#modalBox').className = 'modal';
+    $('#modalBox').innerHTML = `
+      <h3>分享给谁</h3>
+      <p class="muted" style="margin-bottom:12px">选择一位共有人，系统会按电话找出他手机里可能是同一个人的联系人，由他确认。</p>
+      <label class="field"><span>共有人</span><select id="spUser">${users.map(x => `<option value="${x.id}">${esc(x.displayname)}</option>`).join('')}</select></label>
+      <div id="spCands"><div class="muted">选择用户后显示匹配候选…</div></div>
+      <div class="modal-actions"><button class="btn-sm" id="spBack">返回</button><button class="btn-gold" id="spGo" style="width:auto">分享</button></div>`;
+    $('#modalMask').hidden = false;
+    let pickedCard = 0;
+    const loadCands = async () => {
+      const to = +$('#spUser').value;
+      const cr = await api(`shared.php?action=candidates&person_id=${pid}&to_user=${to}`);
+      const cands = (cr.data && cr.data.items) || [];
+      pickedCard = 0;
+      $('#spCands').innerHTML = cands.length
+        ? cands.map(x => `<label class="imp-row"><input type="radio" name="spCard" value="${x.id}"><span class="imp-name">${esc(x.name)}</span><span class="imp-tel">匹配 ${esc(x.matched.join('、'))}</span></label>`).join('')
+        : '<div class="muted">没找到电话匹配的联系人（对方仍可看到公共档案，只是没有本地关联）</div>';
+      $$('#spCands input[name=spCard]').forEach(r => r.onchange = () => { pickedCard = +r.value; });
+    };
+    await loadCands();
+    $('#spUser').onchange = loadCands;
+    $('#spBack').onclick = () => openSharedPerson(pid);
+    $('#spGo').onclick = async () => {
+      const r = await post('shared.php?action=share', { person_id: pid, to_user: +$('#spUser').value, card_id: pickedCard });
+      if (r.ok && r.data.ok) { toast('已分享'); openSharedPerson(pid); }
+      else toast((r.data && r.data.error) || '分享失败');
+    };
+  }
+
   // ---------- create / delete / merge contacts ----------
   function openNewContact() {
     $('#modalBox').className = 'modal';
@@ -1085,14 +1200,14 @@
   function openSettings(tab) {
     if (tab && typeof tab !== 'string') tab = 'basic'; // onclick passes the Event object
     const isOwner = (me && me.role === 'owner');
-    const tabs = [['basic','基本设定'], ['password','密码'], ['archive','沉淀池'], ['data','导入导出']];
+    const tabs = [['basic','基本设定'], ['password','密码'], ['archive','沉淀池'], ['silent','共享管理'], ['data','导入导出']];
     let cur = tab || 'basic';
-    if (cur === 'archive' && !isOwner) cur = 'basic';
+    if ((cur === 'archive' || cur === 'silent') && !isOwner) cur = 'basic';
     $('#modalBox').className = 'modal modal-settings';
     const render = () => {
       $('#modalBox').innerHTML = `
         <h3>⚙ 设置</h3>
-        <div class="set-tabs">${tabs.filter(t => t[0] !== 'archive' || isOwner).map(([k,l]) => `<button class="set-tab ${cur===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
+        <div class="set-tabs">${tabs.filter(t => !['archive','silent'].includes(t[0]) || isOwner).map(([k,l]) => `<button class="set-tab ${cur===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
         <div class="set-body">${setTabHtml(cur)}</div>
         <div class="modal-actions"><button class="btn-gold" id="setDone" style="width:auto">完成</button></div>`;
       $$('.set-tab').forEach(b => b.onclick = () => { cur = b.dataset.tab; render(); });
@@ -1123,6 +1238,9 @@
     if (tab === 'archive') return `
       <p class="muted" style="margin-bottom:12px">被删除的联系人先沉淀在这里，可恢复或彻底删除。测试联系人也可以沉淀进来反复使用。</p>
       <div id="archList"><div class="muted">载入中…</div></div>`;
+    if (tab === 'silent') return `
+      <p class="muted" style="margin-bottom:12px">所有共有人都退出后，公共档案会沉淀到这里。你可以指定接任人重新激活，或彻底删除。</p>
+      <div id="silentList"><div class="muted">载入中…</div></div>`;
     if (tab === 'data') return `
       <label class="field"><span>导入联系人</span><label class="btn-sm upload-label">选择 .vcf 文件<input type="file" id="setImport" accept=".vcf,text/vcard" hidden></label></label>
       <p class="muted" style="font-size:11px;margin-bottom:14px">导入前会先预览、标出可能重复的人，由你决定哪些导入</p>
@@ -1164,6 +1282,7 @@
       };
     }
     if (tab === 'archive') loadArchive();
+    if (tab === 'silent') loadSilent();
     if (tab === 'data') {
       $('#setImport').onchange = async (e) => {
         const file = e.target.files[0]; e.target.value = '';
@@ -1197,6 +1316,35 @@
       const r = await post('archive.php?action=purge', { id: +b.dataset.purge });
       if (r.ok && r.data.ok) { toast('已彻底删除'); loadArchive(); }
       else toast((r.data && r.data.error) || '删除失败');
+    });
+  }
+
+  async function loadSilent() {
+    const r = await api('shared.php?action=silent');
+    const items = (r.data && r.data.items) || [];
+    if (!items.length) { $('#silentList').innerHTML = '<div class="muted">没有沉默的公共档案</div>'; return; }
+    const ur = await api('shared.php?action=users');
+    const users = (ur.data && ur.data.items) || [];
+    $('#silentList').innerHTML = items.map(p => `
+      <div class="arch-row">
+        <div class="arch-info"><b>${esc(p.label)}</b><div class="muted" style="font-size:11px">发起人 ${esc(p.creator||'')} · ${esc(p.created_at)} · 电话 ${esc(JSON.parse(p.phones||'[]').join('、'))}</div></div>
+        <div class="arch-acts">
+          <select class="silent-user" data-id="${p.id}">${users.map(x => `<option value="${x.id}">${esc(x.displayname)}</option>`).join('')}</select>
+          <button class="btn-sm" data-revive="${p.id}">指定接任</button>
+          <button class="btn-sm" data-purge="${p.id}" style="color:var(--red)">彻底删除</button>
+        </div>
+      </div>`).join('');
+    $$('#silentList [data-revive]').forEach(b => b.onclick = async () => {
+      const to = +$(`#silentList .silent-user[data-id="${b.dataset.revive}"]`).value;
+      const rr = await post('shared.php?action=decide', { person_id: +b.dataset.revive, decision: 'reactivate', to_user: to });
+      if (rr.ok && rr.data.ok) { toast('已重新激活'); loadSilent(); }
+      else toast((rr.data && rr.data.error) || '失败');
+    });
+    $$('#silentList [data-purge]').forEach(b => b.onclick = async () => {
+      if (!confirm('彻底删除这个公共档案？所有共享内容会一并删除，无法恢复。')) return;
+      const rr = await post('shared.php?action=decide', { person_id: +b.dataset.purge, decision: 'purge' });
+      if (rr.ok && rr.data.ok) { toast('已彻底删除'); loadSilent(); }
+      else toast((rr.data && rr.data.error) || '失败');
     });
   }
 

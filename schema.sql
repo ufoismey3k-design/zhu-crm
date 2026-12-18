@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   username VARCHAR(64) NOT NULL UNIQUE,
   displayname VARCHAR(128) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role ENUM('owner','member') NOT NULL DEFAULT 'member',
+  role ENUM('owner','member','system') NOT NULL DEFAULT 'member',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -114,4 +114,40 @@ CREATE TABLE IF NOT EXISTS archived_contacts (
   deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reason VARCHAR(64) DEFAULT 'manual',
   INDEX idx_uid (uid), INDEX idx_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- Public shared contacts (person_id + phone aliases +署名 content)
+-- system account (role='system', random password, never logs in, no DAV card) is the
+-- nominal owner when no real user remains linked — those are "silent" profiles.
+CREATE TABLE IF NOT EXISTS shared_persons (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  label VARCHAR(255) NOT NULL,
+  phones TEXT NOT NULL,
+  status ENUM('active','silent') NOT NULL DEFAULT 'active',
+  owner_id INT NOT NULL,
+  created_by INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_status (status), INDEX idx_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS shared_links (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  person_id INT NOT NULL,
+  user_id INT NOT NULL,
+  role ENUM('owner','member') NOT NULL DEFAULT 'member',
+  uid VARCHAR(128) DEFAULT NULL,
+  status ENUM('active','removed') NOT NULL DEFAULT 'active',
+  joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  removed_at DATETIME DEFAULT NULL,
+  UNIQUE KEY uniq_person_user (person_id, user_id),
+  INDEX idx_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS shared_content (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  person_id INT NOT NULL,
+  author_id INT NOT NULL,
+  kind ENUM('note','event','interaction') NOT NULL DEFAULT 'note',
+  content TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_person (person_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

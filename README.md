@@ -137,6 +137,17 @@ zhu-crm/
 本仓库只保留可运行的代码，不含个人数据与私人笔记。部署与使用说明以本 README 为准。
 
 
+
+## 公共联系人池（共享联系人）
+
+三个人称同一个人的场景：A叫「A妹」、Z叫「A姐」，电话相同。**共享的是网页端知识，不动任何人的手机通讯录**。
+
+- **数据分三层**：私人称呼留在各自 vCard/Baikal（手机照常同步）；公共档案住 CRM 自己的 `shared_persons` 表（不进 Baikal）；共享内容（备注/日程/交流）住 `shared_content`，每条带 `author_id` 署名，追加式不覆盖。
+- **身份锚点**：`person_id` + 电话别名（JSON）。分享时按电话找对方地址簿里的疑似卡片，列出候选由用户确认，避免误合并。
+- **system 账号**：`users` 表里 role='system' 的行（随机密码、永不登录、无 DAV 凭据）。它是公共档案的名义 owner——当所有真人都退出关联时，档案归属回到 system，状态变 `silent`，由站长在设置→共享管理裁决（指定接任人复活 / 彻底删除）。
+- **删除只解除关联**：`unlink` 只把 `shared_links` 标 removed，绝不删任何人的手机联系人。owner 退出后，按 `joined_at` 最早的 active member 顺位接任。
+- **沉默复活**：若某人重新加入同一电话的档案，应复活原档案而非新建（当前实现靠 person_id；电话匹配候选在分享时提示）。
+- 新增 `api/shared.php`（list/create/candidates/share/users/get/content/unlink/silent/decide）。
 ## 联系人增删改 / 沉淀池 / 设置分页（近期）
 
 - **网页端联系人管理**：工具栏「+ 新建联系人」直接建卡写入自己的 Baikal 地址簿（并同步手机）；详情页有「合并」和「删除」。

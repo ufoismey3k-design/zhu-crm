@@ -38,6 +38,7 @@ $logged = !empty($_SESSION['uid']);
     <div class="brand"><span class="brand-mark">祝</span><span class="brand-text">ZHU<span>CRM</span></span></div>
     <nav class="tabs" id="mainTabs">
       <button class="tab active" data-tab="contacts">通讯录</button>
+      <button class="tab" data-tab="shared">共享联系人</button>
       <button class="tab" data-tab="graph">关系图谱</button>
       <button class="tab" data-tab="deals">共同资产</button>
       <button class="tab" data-tab="timeline">动态</button>
@@ -69,6 +70,12 @@ $logged = !empty($_SESSION['uid']);
         <select id="pageSize"><option>10</option><option>20</option><option value="50" selected>50</option><option>100</option><option>200</option></select>
       </label>
     </div>
+  </main>
+
+  <!-- SHARED CONTACTS -->
+  <main id="tab-shared" class="tab-panel">
+    <div class="toolbar"><div class="result-count" id="sharedCount">载入中…</div><button class="btn-sm" id="sharedRefresh">↻ 刷新</button></div>
+    <div id="sharedList"><div class="loading">正在载入共享联系人…</div></div>
   </main>
 
   <!-- GRAPH -->
