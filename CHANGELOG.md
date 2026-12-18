@@ -1,0 +1,40 @@
+# 更新日志
+
+按时间倒序记录功能演进。部署与架构说明见 [README](README.md)。
+
+---
+
+## 2026-12-19
+
+### 公共联系人池（共享联系人）
+
+场景：A 叫「A妹」、Z 叫「A姐」，电话相同。**共享的是网页端知识，不动任何人的手机通讯录**。
+
+- **数据分三层**：私人称呼留在各自 vCard/Baikal（手机照常同步）；公共档案住 CRM 自己的 `shared_persons` 表（不进 Baikal）；共享内容（备注/日程/交流）住 `shared_content`，每条带 `author_id` 署名，追加式不覆盖。
+- **身份锚点**：`person_id` + 电话别名（JSON）。分享时按电话找对方地址簿里的疑似卡片，列出候选由用户确认，避免误合并。
+- **system 账号**：`users` 表里 role='system' 的行（随机密码、永不登录、无 DAV 凭据）。它是公共档案的名义 owner——当所有真人都退出关联时，档案归属回到 system，状态变 `silent`，由站长在设置→共享管理裁决（指定接任人复活 / 彻底删除）。
+- **删除只解除关联**：`unlink` 只把 `shared_links` 标 removed，绝不删任何人的手机联系人。owner 退出后，按 `joined_at` 最早的 active member 顺位接任。
+- 新增 `api/shared.php`（list/create/candidates/share/users/get/content/unlink/silent/decide）。
+
+### 联系人增删改 / 沉淀池 / 设置分页
+
+- **网页端联系人管理**：工具栏「+ 新建联系人」直接建卡写入自己的 Baikal 地址簿（并同步手机）；详情页有「合并」和「删除」。
+- **合并**：把源联系人并入目标——备注合并（标注来源）、标签并集、交流记录/资产/附件/星标转移到目标；源联系人移入沉淀池。
+- **沉淀池（软删除）**：删除不是真删，先存入 `archived_contacts` 表（保留完整 vCard + 删除人/时间/原因）。站长在设置→沉淀池可「恢复」到原所有人通讯录，或「彻底删除」（连备注/日程/记录一起清）。测试数据也可以沉淀进去反复恢复，不必删了重建。
+- **设置面板分页**：基本设定 / 密码 / 沉淀池（仅站长）/ 共享管理（仅站长）/ 导入导出。导出直接输出原始 vCard（含照片等完整字段）。
+- 新增 API：`contacts_crud.php`（create/delete/merge/export）、`archive.php`（list/restore/purge，仅 owner）、`vcard_build.php`（公共 vCard 构造）。
+
+---
+
+## 2026-12-18
+
+### 多用户 / 安全 / 界面增强
+
+- **多用户数据隔离**：每个用户独立 Baikal 地址簿/日历（`principals/<用户名>`），CRM 镜像表 `contacts_index`/`events_index` 带 `owner_id`，所有 API 按当前登录用户过滤。config.php 的 `user_ab_id()`/`user_cal_id()` 会为新用户自动建容器。
+- **改密码**：设置里改密码，`auth.php?action=password` 验证原密码后同时更新 CRM 的 bcrypt 密码和 Baikal 的 Digest hash（`md5(user:BaikalDAV:密码)`），网页和手机 DAVx5 密码一起变。改 Baikal `auth_realm` 时需同步改 auth.php 里的 `$realm`。
+- **新建日程界面**：快捷模板 chips（会面1h/电话15min/提醒5min/全天）、改开始时间结束自动顺延、全天开关、视觉分组（基本/参与/补充）、编辑态删除按钮。
+- **每周起始日可配置**：设置→基本设定可切周日/周一，存 localStorage `weekStart`。
+- **重复日程（RRULE）**：`events.php` 与 `rebuild_events.php` 均带 rrule 字段降级处理（无字段时自动跳过）。
+- **代码托管迁至 Gitee 私有仓库**，两条开发线（RRULE 版 + 隔离版）合并。
+
+> 新部署注意：schema.sql / schema_index.sql 已含 `owner_id` 与 `rrule` 字段；若从旧库升级，需手动 ALTER 补列（见 README「已知坑」）。
