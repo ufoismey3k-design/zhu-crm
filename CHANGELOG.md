@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 6）
+
+### 配置拆分：凭据与函数物理隔离
+
+- 背景：改 config.php 里的函数时，曾误把服务器真实数据库密码覆盖成脱敏版，导致网站短暂 500。
+- 按用户建议拆分：`api/config.php` 现在只含凭据常量（22 行）+ `require_once functions.php`，是禁区；`api/functions.php` 含所有辅助函数（db / parse_vcard / mirror_refresh_card / vcard_starred / set_vcard_star_by_uid 等），不含任何凭据，可放心改、放心整文件上传。
+- 以后加函数/改函数只动 functions.php，再也不会碰到密码。部署时 config.php 服务器版用真实密码、仓库版脱敏，两者不再混。
+- 实测拆分后登录/星标栏/列表/详情/meta 全部正常。
+
 ## 2026-12-19（续 5）
 
 ### 星标双向同步（手机 ↔ 网页）
