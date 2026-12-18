@@ -257,6 +257,7 @@
           <button class="btn-sm" id="editBtn">${edit ? '✕ 取消编辑' : '✎ 编辑资料'}</button>
           ${!edit ? `<button class="btn-sm" id="expandBtn">⤢ 放大</button>` : ''}
           <label class="btn-sm upload-label">📷 照片<input type="file" id="photoInput" accept="image/*" hidden></label>
+          ${!edit ? `<button class="btn-sm" id="mergeBtn" title="把其他人合并进这个联系人">⊕ 合并</button><button class="btn-sm" id="delContactBtn" style="color:var(--red)">✕ 删除</button>` : ''}
         </div>
       </div>`;
 
@@ -590,6 +591,8 @@
     const c = currentContact;
     // entering edit view discards the memo field — guard unsaved memo edits
     $('#editBtn').onclick = () => attemptLeave(() => renderDetail(true));
+    if ($('#delContactBtn')) $('#delContactBtn').onclick = deleteCurrentContact;
+    if ($('#mergeBtn')) $('#mergeBtn').onclick = openMergeContact;
     const saveTags = async (cats) => {
       const r = await post('tags.php', { id: c.id, uid: c.uid, categories: cats });
       if (r.ok) { c.categories = cats; toast('标签已同步到手机'); openContact(c.id, true); }
@@ -996,71 +999,210 @@
     if (big) setTimeout(() => openBig(currentContact), 50);
   }
 
-  // ---------- settings (instant, no save button) ----------
-  function openSettings() {
+  // ---------- create / delete / merge contacts ----------
+  function openNewContact() {
     $('#modalBox').className = 'modal';
     $('#modalBox').innerHTML = `
-      <h3>⚙ 设置</h3>
-      <p class="muted" style="margin-bottom:14px">改动即时生效，会自动记住你的选择</p>
+      <h3>◈ 新建联系人</h3>
+      <p class="muted" style="margin-bottom:12px">新建的联系人会同步到你的手机通讯录</p>
+      <label class="field"><span>姓名 *</span><input id="ncName" placeholder="必填"></label>
+      <label class="field"><span>电话</span><input id="ncTel" placeholder="手机号 / 座机"></label>
+      <label class="field"><span>公司 / 职位</span><input id="ncOrg" placeholder="公司"></label>
+      <label class="field"><span>邮箱</span><input id="ncEmail" placeholder="可选"></label>
+      <label class="field"><span>备注</span><textarea id="ncNote" rows="2" placeholder="可选，会同步到手机"></textarea></label>
+      <div class="modal-actions">
+        <button class="btn-sm" id="ncCancel">取消</button>
+        <button class="btn-gold" id="ncGo" style="width:auto">创建</button>
+      </div>`;
+    $('#modalMask').hidden = false;
+    $('#ncCancel').onclick = () => { $('#modalMask').hidden = true; };
+    $('#ncGo').onclick = async () => {
+      const fn = $('#ncName').value.trim();
+      if (!fn) { toast('请填写姓名'); return; }
+      const phones = []; const tel = $('#ncTel').value.trim(); if (tel) phones.push({ number: tel, type: 'CELL' });
+      const emails = []; const em = $('#ncEmail').value.trim(); if (em) emails.push({ address: em, type: 'INTERNET' });
+      const r = await post('contacts_crud.php?action=create', {
+        fn, phones, emails, org: $('#ncOrg').value.trim(), note: $('#ncNote').value.trim()
+      });
+      if (r.ok && r.data.ok) {
+        $('#modalMask').hidden = true;
+        toast('联系人已创建');
+        loadContacts();
+        setTimeout(() => openContact(r.data.id), 300);
+      } else toast((r.data && r.data.error) || '创建失败');
+    };
+  }
+
+  function deleteCurrentContact() {
+    const c = currentContact; if (!c) return;
+    if (!confirm(`确定删除「${c.name}」吗？\n\n会从通讯录和你的手机移除，但会先存入沉淀联系人池，站长可恢复。`)) return;
+    post('contacts_crud.php?action=delete', { id: c.id }).then(r => {
+      if (r.ok && r.data.ok) {
+        $('#drawerMask') && ($('#drawerMask').hidden = true);
+        toast('已移入沉淀联系人池');
+        loadContacts();
+      } else toast((r.data && r.data.error) || '删除失败');
+    });
+  }
+
+  function openMergeContact() {
+    const c = currentContact; if (!c) return;
+    $('#modalBox').className = 'modal';
+    $('#modalBox').innerHTML = `
+      <h3>⊕ 合并联系人</h3>
+      <p class="muted" style="margin-bottom:12px">把另一个联系人的资料并入「${esc(c.name)}」，对方会移入沉淀池</p>
+      <label class="field"><span>搜索要合并进来的联系人</span><input id="mgSearch" placeholder="输入姓名或电话"></label>
+      <div id="mgResults" class="imp-list" style="max-height:240px;overflow:auto;margin-top:8px"><div class="muted">输入关键词开始搜索…</div></div>
+      <div class="modal-actions"><button class="btn-sm" id="mgCancel">取消</button></div>`;
+    $('#modalMask').hidden = false;
+    $('#mgCancel').onclick = () => { $('#modalMask').hidden = true; };
+    let timer = null;
+    $('#mgSearch').oninput = () => {
+      clearTimeout(timer);
+      const q = $('#mgSearch').value.trim();
+      if (!q) { $('#mgResults').innerHTML = '<div class="muted">输入关键词开始搜索…</div>'; return; }
+      timer = setTimeout(async () => {
+        const r = await api(`contacts.php?action=list&q=${encodeURIComponent(q)}&page=1&pageSize=20`);
+        const items = ((r.data && r.data.contacts) || []).filter(x => x.uid !== c.uid);
+        if (!items.length) { $('#mgResults').innerHTML = '<div class="muted">没有匹配的联系人</div>'; return; }
+        $('#mgResults').innerHTML = items.map(x => `<label class="imp-row"><input type="radio" name="mgPick" value="${x.id}"><span class="imp-name">${esc(x.name)}</span><span class="imp-tel">${esc((x.tel || []).map(t => t.number).join(' '))}</span></label>`).join('');
+        $$('#mgResults input[name=mgPick]').forEach(radio => radio.onchange = async () => {
+          const srcName = items.find(x => +x.id === +radio.value)?.name || '';
+          if (!confirm(`确定把「${srcName}」并入「${c.name}」吗？\n\n对方的备注、标签、交流记录会并过来，对方移入沉淀池。`)) return;
+          const mr = await post('contacts_crud.php?action=merge', { target_id: c.id, source_id: +radio.value });
+          if (mr.ok && mr.data.ok) {
+            $('#modalMask').hidden = true;
+            toast('合并完成');
+            $('#drawerMask') && ($('#drawerMask').hidden = true);
+            loadContacts();
+          } else toast((mr.data && mr.data.error) || '合并失败');
+        });
+      }, 300);
+    };
+  }
+
+  // ---------- settings (instant, no save button) ----------
+  function openSettings(tab) {
+    if (tab && typeof tab !== 'string') tab = 'basic'; // onclick passes the Event object
+    const isOwner = (me && me.role === 'owner');
+    const tabs = [['basic','基本设定'], ['password','密码'], ['archive','沉淀池'], ['data','导入导出']];
+    let cur = tab || 'basic';
+    if (cur === 'archive' && !isOwner) cur = 'basic';
+    $('#modalBox').className = 'modal modal-settings';
+    const render = () => {
+      $('#modalBox').innerHTML = `
+        <h3>⚙ 设置</h3>
+        <div class="set-tabs">${tabs.filter(t => t[0] !== 'archive' || isOwner).map(([k,l]) => `<button class="set-tab ${cur===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
+        <div class="set-body">${setTabHtml(cur)}</div>
+        <div class="modal-actions"><button class="btn-gold" id="setDone" style="width:auto">完成</button></div>`;
+      $$('.set-tab').forEach(b => b.onclick = () => { cur = b.dataset.tab; render(); });
+      $('#setDone').onclick = () => { $('#modalMask').hidden = true; };
+      bindSettingsTab(cur);
+    };
+    $('#modalMask').hidden = false;
+    render();
+  }
+
+  function setTabHtml(tab) {
+    if (tab === 'basic') return `
+      <p class="muted" style="margin-bottom:12px">改动即时生效，会自动记住你的选择</p>
       <label class="field"><span>每页显示</span><select id="setPageSize">${[10,20,50,100,200].map(n => `<option value="${n}" ${prefs.pageSize==n?'selected':''}>${n} 位</option>`).join('')}</select></label>
       <label class="field"><span>联系人排序</span><select id="setSort"><option value="card" ${prefs.sort==='card'?'selected':''}>按导入顺序</option><option value="name" ${prefs.sort==='name'?'selected':''}>按姓名</option></select></label>
       <label class="field"><span>默认查看范围</span><select id="setScope"><option value="all" ${prefs.scope==='all'?'selected':''}>全部</option><option value="shared" ${prefs.scope==='shared'?'selected':''}>公客</option><option value="mine" ${prefs.scope==='mine'?'selected':''}>私客</option><option value="starred" ${prefs.scope==='starred'?'selected':''}>星标</option></select></label>
       <label class="field"><span>列表密度</span><select id="setDensity"><option value="comfy" ${prefs.density==='comfy'?'selected':''}>舒适</option><option value="dense" ${prefs.density==='dense'?'selected':''}>紧凑（一屏看更多）</option></select></label>
       <label class="field"><span>头像形状</span><select id="setAvatar"><option value="round" ${prefs.avatar==='round'?'selected':''}>圆形</option><option value="square" ${prefs.avatar==='square'?'selected':''}>圆角方形</option></select></label>
-      <label class="field"><span>日历每周起始</span><select id="setWeekStart"><option value="0" ${(+prefs.weekStart||0)===0?'selected':''}>周日</option><option value="1" ${(+prefs.weekStart||0)===1?'selected':''}>周一</option></select></label>
-      <div class="set-divider"></div>
-      <h4 style="margin:0 0 10px;font-size:13px;color:var(--gold2)">修改密码</h4>
-      <p class="muted" style="font-size:11px;margin-bottom:10px">修改后网页登录和手机 DAVx5 同步密码会一并更新</p>
+      <label class="field"><span>日历每周起始</span><select id="setWeekStart"><option value="0" ${(+prefs.weekStart||0)===0?'selected':''}>周日</option><option value="1" ${(+prefs.weekStart||0)===1?'selected':''}>周一</option></select></label>`;
+    if (tab === 'password') return `
+      <p class="muted" style="margin-bottom:12px">修改后网页登录和手机 DAVx5 同步密码会一并更新</p>
       <label class="field"><span>原密码</span><input type="password" id="pwdOld" placeholder="当前密码" autocomplete="current-password"></label>
       <div class="ev-row">
         <label class="field"><span>新密码</span><input type="password" id="pwdNew" placeholder="至少 6 位" autocomplete="new-password"></label>
         <label class="field"><span>确认新密码</span><input type="password" id="pwdNew2" placeholder="再输一次" autocomplete="new-password"></label>
       </div>
-      <button class="btn-sm" id="pwdChange" style="margin-top:6px">修改密码</button>
-      <div class="set-divider"></div>
+      <button class="btn-sm" id="pwdChange" style="margin-top:6px">修改密码</button>`;
+    if (tab === 'archive') return `
+      <p class="muted" style="margin-bottom:12px">被删除的联系人先沉淀在这里，可恢复或彻底删除。测试联系人也可以沉淀进来反复使用。</p>
+      <div id="archList"><div class="muted">载入中…</div></div>`;
+    if (tab === 'data') return `
       <label class="field"><span>导入联系人</span><label class="btn-sm upload-label">选择 .vcf 文件<input type="file" id="setImport" accept=".vcf,text/vcard" hidden></label></label>
-      <p class="muted" style="font-size:11px">导入前会先预览、标出可能重复的人，由你决定哪些导入</p>
-      <div class="modal-actions"><button class="btn-gold" id="setDone" style="width:auto">完成</button></div>`;
-    $('#modalMask').hidden = false;
-    const apply = () => {
-      prefs.pageSize = +$('#setPageSize').value;
-      prefs.sort = $('#setSort').value;
-      prefs.scope = $('#setScope').value;
-      prefs.density = $('#setDensity').value;
-      prefs.avatar = $('#setAvatar').value;
-      const weekStartChanged = (+prefs.weekStart || 0) !== +$('#setWeekStart').value;
-      prefs.weekStart = +$('#setWeekStart').value;
-      savePrefs();
-      const scopeChanged = scope !== prefs.scope;
-      applyPrefs();
-      page = 1;
-      loadContacts();
-      if (weekStartChanged && typeof renderCalendar === 'function' && $('#calMonth')) renderCalendar();
-      toast('设置已生效');
-    };
-    ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
-    $('#setDone').onclick = () => { $('#modalMask').hidden = true; };
-    // change password: verify old, update CRM hash + Baikal DAV digest together
-    $('#pwdChange').onclick = async () => {
-      const oldPwd = $('#pwdOld').value, newPwd = $('#pwdNew').value, newPwd2 = $('#pwdNew2').value;
-      if (!oldPwd || !newPwd) { toast('请填写原密码和新密码'); return; }
-      if (newPwd.length < 6) { toast('新密码至少 6 位'); return; }
-      if (newPwd !== newPwd2) { toast('两次新密码不一致'); return; }
-      const r = await post('auth.php?action=password', { old_password: oldPwd, new_password: newPwd });
-      if (r.ok && r.data.ok) {
-        $('#pwdOld').value = ''; $('#pwdNew').value = ''; $('#pwdNew2').value = '';
-        toast('密码已修改，网页和手机同步密码均已更新');
-      } else toast((r.data && r.data.error) || '修改失败');
-    };
-    if ($('#setImport')) $('#setImport').onchange = async (e) => {
-      const file = e.target.files[0]; e.target.value = '';
-      if (!file) return;
-      const fd = new FormData(); fd.append('file', file);
-      toast('正在解析 vcf…');
-      const r = await api('import.php?action=preview', { method: 'POST', body: fd });
-      if (!r.ok || !r.data.items) { toast(r.data.error || '解析失败'); return; }
-      openImportPreview(r.data.items);
-    };
+      <p class="muted" style="font-size:11px;margin-bottom:14px">导入前会先预览、标出可能重复的人，由你决定哪些导入</p>
+      <div class="set-divider"></div>
+      <label class="field"><span>导出联系人</span><label class="btn-sm" id="exportBtn" style="display:inline-block">导出全部为 .vcf</label></label>
+      <p class="muted" style="font-size:11px">导出你自己的全部联系人，可用于备份或迁移到手机</p>`;
+    return '';
+  }
+
+  function bindSettingsTab(tab) {
+    if (tab === 'basic') {
+      const apply = () => {
+        prefs.pageSize = +$('#setPageSize').value;
+        prefs.sort = $('#setSort').value;
+        prefs.scope = $('#setScope').value;
+        prefs.density = $('#setDensity').value;
+        prefs.avatar = $('#setAvatar').value;
+        const weekStartChanged = (+prefs.weekStart || 0) !== +$('#setWeekStart').value;
+        prefs.weekStart = +$('#setWeekStart').value;
+        savePrefs();
+        applyPrefs();
+        page = 1; loadContacts();
+        if (weekStartChanged && typeof renderCalendar === 'function' && $('#calMonth')) renderCalendar();
+        toast('设置已生效');
+      };
+      ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
+    }
+    if (tab === 'password') {
+      $('#pwdChange').onclick = async () => {
+        const oldPwd = $('#pwdOld').value, newPwd = $('#pwdNew').value, newPwd2 = $('#pwdNew2').value;
+        if (!oldPwd || !newPwd) { toast('请填写原密码和新密码'); return; }
+        if (newPwd.length < 6) { toast('新密码至少 6 位'); return; }
+        if (newPwd !== newPwd2) { toast('两次新密码不一致'); return; }
+        const r = await post('auth.php?action=password', { old_password: oldPwd, new_password: newPwd });
+        if (r.ok && r.data.ok) {
+          $('#pwdOld').value = ''; $('#pwdNew').value = ''; $('#pwdNew2').value = '';
+          toast('密码已修改，网页和手机同步密码均已更新');
+        } else toast((r.data && r.data.error) || '修改失败');
+      };
+    }
+    if (tab === 'archive') loadArchive();
+    if (tab === 'data') {
+      $('#setImport').onchange = async (e) => {
+        const file = e.target.files[0]; e.target.value = '';
+        if (!file) return;
+        const fd = new FormData(); fd.append('file', file);
+        toast('正在解析 vcf…');
+        const r = await api('import.php?action=preview', { method: 'POST', body: fd });
+        if (!r.ok || !r.data.items) { toast(r.data.error || '解析失败'); return; }
+        openImportPreview(r.data.items);
+      };
+      $('#exportBtn').onclick = exportContacts;
+    }
+  }
+
+  async function loadArchive() {
+    const r = await api('archive.php?action=list');
+    const items = (r.data && r.data.items) || [];
+    if (!items.length) { $('#archList').innerHTML = '<div class="muted">沉淀池是空的</div>'; return; }
+    $('#archList').innerHTML = items.map(a => `
+      <div class="arch-row">
+        <div class="arch-info"><b>${esc(a.name || '(无姓名)')}</b><div class="muted" style="font-size:11px">原所有人 ${esc(a.owner_name||'')} · 删除人 ${esc(a.deleted_by_name||'')} · ${esc(a.deleted_at)}</div></div>
+        <div class="arch-acts"><button class="btn-sm" data-restore="${a.id}">恢复</button><button class="btn-sm" data-purge="${a.id}" style="color:var(--red)">彻底删除</button></div>
+      </div>`).join('');
+    $$('#archList [data-restore]').forEach(b => b.onclick = async () => {
+      const r = await post('archive.php?action=restore', { id: +b.dataset.restore });
+      if (r.ok && r.data.ok) { toast('已恢复到原所有人的通讯录'); loadArchive(); loadContacts(); }
+      else toast((r.data && r.data.error) || '恢复失败');
+    });
+    $$('#archList [data-purge]').forEach(b => b.onclick = async () => {
+      if (!confirm('彻底删除？这个联系人的所有备注、日程、交流记录都会一并删除，无法恢复。')) return;
+      const r = await post('archive.php?action=purge', { id: +b.dataset.purge });
+      if (r.ok && r.data.ok) { toast('已彻底删除'); loadArchive(); }
+      else toast((r.data && r.data.error) || '删除失败');
+    });
+  }
+
+  function exportContacts() {
+    toast('开始导出，浏览器会下载 .vcf 文件');
+    window.location.href = 'api/contacts_crud.php?action=export';
   }
 
   // vcf import preview: tick which contacts to actually import
@@ -1095,6 +1237,7 @@
     };
   }
   if ($('#settingsBtn')) $('#settingsBtn').onclick = openSettings;
+  if ($('#addContactBtn')) $('#addContactBtn').onclick = openNewContact;
 
   // ================= CALENDAR & EVENTS =================
   const pad2 = n => String(n).padStart(2, '0');

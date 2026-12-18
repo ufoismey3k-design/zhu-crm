@@ -399,3 +399,13 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .ev-recur-row select,.ev-recur-row input,.ev-recur select,.ev-recur input{background:#0a0a10;border:1px solid var(--line);border-radius:7px;color:var(--txt);padding:7px 8px;font-size:12px}
 .ev-recur span{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
 .ev-recur input{width:56px}
+
+/* ===== Settings tabs + archive ===== */
+.modal-settings{max-height:80vh;overflow:auto}
+.set-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap}
+.set-tab{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:8px 12px;font-size:13px;cursor:pointer}
+.set-tab.on{color:var(--gold2);border-bottom-color:var(--gold2)}
+.set-body{min-height:180px}
+.arch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;background:var(--card)}
+.arch-info{flex:1;min-width:0}
+.arch-acts{display:flex;gap:6px;flex-shrink:0}

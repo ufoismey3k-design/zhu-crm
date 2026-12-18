@@ -101,3 +101,17 @@ CREATE TABLE IF NOT EXISTS events_index (
   INDEX idx_start (starts_at),
   INDEX idx_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- Archived (soft-deleted) contacts —站长可恢复或彻底删除
+CREATE TABLE IF NOT EXISTS archived_contacts (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uid VARCHAR(128) NOT NULL,
+  carddata MEDIUMBLOB NOT NULL,
+  name VARCHAR(255) DEFAULT '',
+  owner_id INT NOT NULL,
+  deleted_by INT NOT NULL,
+  deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reason VARCHAR(64) DEFAULT 'manual',
+  INDEX idx_uid (uid), INDEX idx_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

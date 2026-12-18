@@ -57,6 +57,7 @@ $logged = !empty($_SESSION['uid']);
         <button class="scope" data-scope="starred">星标</button>
       </div>
       <div class="result-count" id="resultCount">载入中…</div>
+      <button class="btn-gold" id="addContactBtn" style="margin-left:auto">+ 新建联系人</button>
     </div>
     <div class="cat-bar" id="catBar"></div>
     <div class="contact-grid" id="contactGrid"><div class="loading">正在唤醒人脉网络…</div></div>
