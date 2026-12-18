@@ -47,6 +47,29 @@ function person_view(int $personId, int $viewerId): ?array {
     $mine = db()->prepare('SELECT status FROM shared_links WHERE person_id=? AND user_id=?');
     $mine->execute([$personId, $viewerId]);
     $p['my_status'] = $mine->fetchColumn() ?: 'none';
+
+    // Public memo blocks from every member's own contact, aggregated with署名.
+    // Only blocks explicitly marked scope='shared' are visible to all members.
+    $notes = [];
+    $links = db()->prepare('SELECT l.user_id, l.uid, u.displayname FROM shared_links l LEFT JOIN users u ON u.id=l.user_id WHERE l.person_id=? AND l.status="active" AND l.uid IS NOT NULL');
+    $links->execute([$personId]);
+    foreach ($links as $link) {
+        $ms = db()->prepare('SELECT note_blocks FROM contact_meta WHERE uid=? AND owner_id=?');
+        $ms->execute([$link['uid'], $link['user_id']]);
+        $raw = $ms->fetchColumn();
+        if (!$raw) continue;
+        $blocks = json_decode((string)$raw, true) ?: [];
+        foreach ($blocks as $b) {
+            if (($b['scope'] ?? 'private') !== 'shared') continue;
+            if (trim((string)($b['text'] ?? '')) === '') continue;
+            $notes[] = [
+                'author' => $link['displayname'] ?? '',
+                'label'  => $b['label'] ?? '',
+                'text'   => $b['text'],
+            ];
+        }
+    }
+    $p['shared_notes'] = $notes;
     return $p;
 }
 

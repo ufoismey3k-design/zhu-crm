@@ -168,6 +168,22 @@
     $('#nextPage').addEventListener('click', () => { page++; loadContacts(); });
   }
 
+  async function loadStarBar() {
+    const bar = $('#starBar');
+    if (!bar) return;
+    const r = await api('contacts.php?action=starred');
+    const items = (r.data && r.data.items) || [];
+    if (!items.length) {
+      bar.innerHTML = '<div class="star-empty">星标联系人可以置顶到此栏</div>';
+      return;
+    }
+    bar.innerHTML = `<div class="star-bar-title">★ 星标置顶</div><div class="star-chips">` +
+      items.map(c => `<button class="star-chip" data-id="${c.id}" title="${esc(c.org || '')}">${esc(c.name)}</button>`).join('') + '</div>';
+    $$('#starBar .star-chip').forEach(b => b.onclick = () => {
+      if (b.dataset.id) openContact(+b.dataset.id);
+    });
+  }
+
   async function loadContacts() {
     const q = $('#searchInput').value.trim();
     const { ok, data } = await api(`contacts.php?action=list&q=${encodeURIComponent(q)}&cat=${encodeURIComponent(catFilter)}&scope=${scope}&sort=${prefs.sort}&page=${page}&pageSize=${pageSize}`);
@@ -205,6 +221,7 @@
     }).join('');
     $$('.contact-card').forEach(el => el.addEventListener('click', () => openContact(+el.dataset.id)));
     $$('#catBar .cat-chip').forEach(x => x.classList.toggle('active', x.dataset.cat === catFilter));
+    loadStarBar();
   }
 
   // ---------- drawer / detail ----------
@@ -308,18 +325,16 @@
           <div class="tag-add"><input id="tagInput" placeholder="自定义标签，回车添加"><button class="btn-sm" id="tagAddBtn">添加</button></div>
         </div>
         <div class="d-sec">
-          <h3>◈ 归属与可见</h3>
+          <h3>◈ 星标与备忘 <span class="muted" style="font-size:11px;font-weight:400">公共块会同步给共享联系人</span></h3>
           <div class="vis-row">
-            <button class="vis-btn ${c.visibility === 'private' ? 'on' : ''}" data-v="private">私客 · 仅自己</button>
-            <button class="vis-btn ${c.visibility === 'shared' ? 'on' : ''}" data-v="shared">公客 · 家人可见</button>
-            <button class="vis-btn ${c.starred ? 'on' : ''}" data-v="star">★ 星标</button>
+            <button class="vis-btn ${c.starred ? 'on' : ''}" data-v="star">★ 星标 ${c.starred ? '· 已置顶' : ''}</button>
           </div>
           <div id="metaNotes">
             ${(c.note_blocks || [{label:'',text:''}]).map((b, i) => metaBlockHtml(b, i)).join('')}
           </div>
           <div class="meta-actions">
             <button class="btn-sm" id="addMetaBlock">+ 加一栏</button>
-            <button class="btn-sm btn-gold-solid" id="saveMeta">保存私人备忘</button>
+            <button class="btn-sm btn-gold-solid" id="saveMeta">保存备忘</button>
           </div>
         </div>
         <div class="d-sec">
@@ -357,6 +372,7 @@
   function editFormHtml(c) {
     return `<form id="editForm">
       <div class="d-sec">
+        <button type="button" class="vis-btn star-toggle ${c.starred ? 'on' : ''}" data-star="${c.starred ? 1 : 0}">★ ${c.starred ? '已星标 · 点击取消' : '设为星标（置顶首页）'}</button>
         <h3>◈ 姓名</h3>
         <label class="ef"><span>显示姓名</span><input name="fn" value="${esc(c.name)}"></label>
         <div class="ef-row">
@@ -408,9 +424,14 @@
 
   // private memo block (label + text), used in view mode
   function metaBlockHtml(b, i) {
-    return `<div class="meta-block" data-i="${i}">
-      <div class="mb-head"><input class="mb-label" value="${esc(b.label || '')}" placeholder="栏目标题，如：偏好 / 禁忌 / 重要事项"><button type="button" class="mb-del" title="删除此栏">×</button></div>
+    const scope = b.scope === 'shared' ? 'shared' : 'private';
+    return `<div class="meta-block" data-i="${i}" data-scope="${scope}">
+      <div class="mb-head"><input class="mb-label" value="${esc(b.label || '')}" placeholder="栏目标题，如：过敏源 / 偏好 / 重要事项"><button type="button" class="mb-del" title="删除此栏">×</button></div>
       <textarea class="mb-text" placeholder="内容…">${esc(b.text || '')}</textarea>
+      <div class="mb-scope">
+        <button type="button" class="mb-scope-btn ${scope === 'private' ? 'on' : ''}" data-s="private" title="只有自己可见">🔒 私有</button>
+        <button type="button" class="mb-scope-btn ${scope === 'shared' ? 'on' : ''}" data-s="shared" title="共享联系人都能看见">🌐 公共</button>
+      </div>
     </div>`;
   }
 
@@ -461,6 +482,20 @@
 
   function bindEditForm() {
     const c = currentContact;
+    // star toggle (vCard-independent, saved to contact_meta)
+    const st = $('#editForm .star-toggle');
+    if (st) st.onclick = async () => {
+      const next = st.dataset.star === '1' ? 0 : 1;
+      const r = await post('contacts.php?action=meta', { uid: c.uid, starred: next });
+      if (r.ok) {
+        c.starred = next;
+        st.dataset.star = next;
+        st.classList.toggle('on', !!next);
+        st.textContent = next ? '★ 已星标 · 点击取消' : '★ 设为星标（置顶首页）';
+        toast(next ? '已加星标，首页置顶' : '已取消星标');
+        loadStarBar();
+      }
+    };
     // "取消编辑" — discard edits (with guard) by reloading the pristine contact
     if ($('#editBtn')) $('#editBtn').onclick = () => attemptLeave(() => openContact(c.id, true));
     // add/remove repeatable rows
@@ -607,6 +642,7 @@
     return $$('#metaNotes .meta-block').map(b => ({
       label: b.querySelector('.mb-label')?.value || '',
       text: b.querySelector('.mb-text')?.value || '',
+      scope: b.dataset.scope || 'private',
     }));
   }
 
@@ -618,7 +654,7 @@
     });
     if (r.ok) {
       clearDirty(); synced = true;
-      toast('私人备忘已保存');
+      toast('备忘已保存');
       return true;
     }
     toast('保存失败');
@@ -648,8 +684,7 @@
     $$('.qtag').forEach(b => b.onclick = () => saveTags([...new Set([...c.categories, b.dataset.qtag])]));
     $$('.vis-btn').forEach(b => b.onclick = async () => {
       const payload = { uid: c.uid, visibility: c.visibility, starred: c.starred, note_blocks: collectMetaBlocks() };
-      if (b.dataset.v === 'shared' || b.dataset.v === 'private') payload.visibility = b.dataset.v;
-      else payload.starred = c.starred ? 0 : 1;
+      if (b.dataset.v === 'star') payload.starred = c.starred ? 0 : 1;
       const r = await post('contacts.php?action=meta', payload);
       if (r.ok) { toast('已保存'); openContact(c.id, true); loadContacts(); }
     });
@@ -658,7 +693,15 @@
       $('#metaNotes').addEventListener('input', markDirty);
       $('#metaNotes').addEventListener('click', (e) => {
         const del = e.target.closest('.mb-del');
-        if (del) { del.closest('.meta-block').remove(); markDirty(); }
+        if (del) { del.closest('.meta-block').remove(); markDirty(); return; }
+        const sb = e.target.closest('.mb-scope-btn');
+        if (sb) {
+          const block = sb.closest('.meta-block');
+          const scope = sb.dataset.s;
+          block.dataset.scope = scope;
+          $$('.mb-scope-btn', block).forEach(x => x.classList.toggle('on', x === sb));
+          markDirty();
+        }
       });
     }
     if ($('#addMetaBlock')) $('#addMetaBlock').onclick = () => {
@@ -1118,12 +1161,18 @@
     const contents = p.content.map(c => `
       <div class="log-item"><span class="log-kind">${esc(c.kind === 'note' ? '备注' : c.kind === 'event' ? '日程' : '交流')}</span>${esc(c.content)}
         <div class="log-meta">${esc(c.author_name || '')} · ${esc(c.created_at)}</div></div>`).join('') || '<div class="muted">还没有共享内容</div>';
+    const pubNotes = (p.shared_notes || []).map(n => `
+      <div class="log-item">${n.label ? `<b>${esc(n.label)}：</b>` : ''}${esc(n.text)}<div class="log-meta">${esc(n.author)} · 公共备忘</div></div>`).join('') || '<div class="muted">共有人还没有标记公共备忘</div>';
     $('#modalBox').className = 'modal';
     $('#modalBox').innerHTML = `
       <h3>⇄ ${esc(p.label)}</h3>
       <p class="muted" style="font-size:11px;margin-bottom:8px">共有人：${members || '无'}</p>
       <div class="set-divider"></div>
-      <div style="max-height:260px;overflow:auto">${contents}</div>
+      <h4 style="font-size:12px;color:var(--gold2);margin-bottom:8px">🌐 公共备忘（各人标为公共的栏目）</h4>
+      <div style="max-height:160px;overflow:auto;margin-bottom:10px">${pubNotes}</div>
+      <div class="set-divider"></div>
+      <h4 style="font-size:12px;color:var(--gold2);margin-bottom:8px">共享内容</h4>
+      <div style="max-height:220px;overflow:auto">${contents}</div>
       <div class="set-divider"></div>
       <label class="field"><span>添加共享内容（会署名）</span><select id="scKind"><option value="note">备注</option><option value="event">日程</option><option value="interaction">交流记录</option></select></label>
       <textarea id="scText" rows="2" placeholder="写下关于这个人的信息，共有人都能看到"></textarea>

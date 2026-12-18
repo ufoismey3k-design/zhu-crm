@@ -15,7 +15,11 @@ function decode_notes(?string $raw, ?string $legacy = null): array {
             $out = [];
             foreach ($d as $b) {
                 if (!is_array($b)) continue;
-                $out[] = ['label' => (string)($b['label'] ?? ''), 'text' => (string)($b['text'] ?? '')];
+                $out[] = [
+                    'label' => (string)($b['label'] ?? ''),
+                    'text'  => (string)($b['text'] ?? ''),
+                    'scope' => in_array($b['scope'] ?? '', ['shared', 'private'], true) ? $b['scope'] : 'private',
+                ];
             }
             if ($out) return $out;
         }
@@ -93,6 +97,25 @@ if ($action === 'list') {
     }
     // legacy full-list contract (no page param)
     json_out(['contacts' => $matched, 'categories' => $cats, 'total' => $total]);
+}
+
+// GET starred contacts (all, for the pinned top bar — not paginated)
+if ($action === 'starred') {
+    $st = db()->prepare('SELECT i.card_id, i.uid, i.name, i.org, i.first_phone
+                         FROM contacts_index i JOIN contact_meta m ON m.uid=i.uid
+                         WHERE i.owner_id=? AND m.starred=1 ORDER BY i.name LIMIT 100');
+    $st->execute([(int)$u['id']]);
+    $items = [];
+    foreach ($st as $r) {
+        $items[] = [
+            'id'   => (int)($r['card_id'] ?? 0),
+            'uid'  => $r['uid'],
+            'name' => $r['name'],
+            'org'  => $r['org'],
+            'tel'  => $r['first_phone'],
+        ];
+    }
+    json_out(['items' => $items]);
 }
 
 // GET quick search — tiny payload for autocomplete (uid/name/org/phone only)
@@ -180,7 +203,8 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $label = trim((string)($b['label'] ?? ''));
             $text = (string)($b['text'] ?? '');
             if ($label === '' && trim($text) === '') continue; // skip empty blocks
-            $clean[] = ['label' => mb_substr($label, 0, 40), 'text' => $text];
+            $scope = in_array($b['scope'] ?? '', ['shared', 'private'], true) ? $b['scope'] : 'private';
+            $clean[] = ['label' => mb_substr($label, 0, 40), 'text' => $text, 'scope' => $scope];
         }
         $noteBlocks = $clean ? json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '';
         // keep legacy note column as a plain-text concatenation for compatibility
@@ -190,8 +214,14 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
     $os->execute([$uid]);
     if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
-    $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred, note, note_blocks) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE visibility=VALUES(visibility), starred=VALUES(starred), note=VALUES(note), note_blocks=IFNULL(VALUES(note_blocks), note_blocks)');
-    $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
+    if ($noteBlocks === null) {
+        // partial update (e.g. star toggle only) — keep existing note/note_blocks
+        $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE starred=VALUES(starred)');
+        $st->execute([$uid, $u['id'], $vis, $star]);
+    } else {
+        $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred, note, note_blocks) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE visibility=VALUES(visibility), starred=VALUES(starred), note=VALUES(note), note_blocks=VALUES(note_blocks)');
+        $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
+    }
     mirror_update_meta($uid); // keep list mirror in sync immediately
     json_out(['ok' => true]);
 }

@@ -61,6 +61,7 @@ $logged = !empty($_SESSION['uid']);
       <button class="btn-gold" id="addContactBtn" style="margin-left:auto">+ 新建联系人</button>
     </div>
     <div class="cat-bar" id="catBar"></div>
+    <div id="starBar" class="star-bar"></div>
     <div class="contact-grid" id="contactGrid"><div class="loading">正在唤醒人脉网络…</div></div>
     <div class="pager">
       <button class="btn-sm" id="prevPage">← 上一页</button>
