@@ -413,3 +413,10 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 /* ===== Shared contacts ===== */
 .silent-user{background:var(--secondary);border:1px solid var(--border);border-radius:7px;color:var(--foreground);padding:5px 8px;font-size:12px}
 #sharedList .contact-grid{margin-top:14px}
+
+/* ===== Contact-related events ===== */
+.ce-contact-event{padding:8px 10px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+.ce-contact-event:hover{border-color:var(--gold2)}
+.ce-contact-event .ce-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.ce-contact-event .ce-time{font-size:11px;color:var(--muted)}
+.ce-contact-event .ce-meta,.ce-contact-event .ce-recur{font-size:11px;color:var(--muted);margin-top:3px}

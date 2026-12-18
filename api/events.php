@@ -232,6 +232,20 @@ if ($action === 'list' && $method === 'GET') {
     json_out(['items' => $items, 'names' => $names]);
 }
 
+// ---- events linked to one contact (for the contact detail's 相关日程 section) ----
+if ($action === 'for_contact' && $method === 'GET') {
+    $cuid = (string)($_GET['uid'] ?? '');
+    if ($cuid === '') json_out(['items' => []]);
+    // contact_uids is a comma-separated list; match exact token to avoid partial uid collisions
+    $st = db()->prepare("SELECT id, uid, title, starts_at, ends_at, all_day, location, description, contact_uids, rrule
+                         FROM events_index WHERE owner_id=?
+                         AND (contact_uids=? OR contact_uids LIKE ? OR contact_uids LIKE ? OR contact_uids LIKE ?)
+                         ORDER BY starts_at DESC LIMIT 50");
+    $st->execute([$OWNER_ID, $cuid, $cuid . ',%', '%,' . $cuid . ',%', '%,' . $cuid]);
+    $items = $st->fetchAll();
+    json_out(['items' => $items]);
+}
+
 // ---- get one ----
 if ($action === 'get' && $method === 'GET') {
     $st = db()->prepare('SELECT * FROM events_index WHERE id=? AND owner_id=?');
@@ -290,21 +304,9 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
     $mirrorId = save_mirror($objId, $e, $OWNER_ID);
     bump_sync($uri, 1, $CAL_ID); // 1 = created
 
-    // Auto follow-up: attach an interaction note to every linked contact
-    $added = 0;
-    if (!empty($contacts) && ($in['followup'] ?? true)) {
-        $when = substr($start, 0, 16);
-        $note = '日程：' . $e['title'] . ($e['location'] ? ' @' . $e['location'] : '');
-        $ins = db()->prepare('INSERT INTO interactions (uid, author_id, kind, content, happened_at) VALUES (?,?,?,?,?)');
-        $ownChk = db()->prepare('SELECT 1 FROM contacts_index WHERE uid=? AND owner_id=?');
-        foreach ($contacts as $cu) {
-            $ownChk->execute([$cu, $OWNER_ID]);
-            if (!$ownChk->fetchColumn()) continue; // only attach to own contacts
-            $ins->execute([$cu, $u['id'], 'meeting', $note, $when . ':00']);
-            $added++;
-        }
-    }
-    json_out(['ok' => true, 'id' => $mirrorId, 'uid' => $uid, 'followups' => $added]);
+    // Events are shown in each contact's dedicated "相关日程" section (for_contact).
+    // No auto interaction note — 交流记录 stays purely manual (备注/电话/微信/会面…).
+    json_out(['ok' => true, 'id' => $mirrorId, 'uid' => $uid]);
 }
 
 // ---- delete ----

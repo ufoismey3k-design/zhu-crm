@@ -221,6 +221,37 @@
     currentContact = data.contact;
     if (!refresh) resetGuard();
     renderDetail(false);
+    loadContactEvents(data.contact.uid);
+  }
+
+  async function loadContactEvents(cuid) {
+    const box = $('#contactEvents'), big = $('#bigEvents');
+    if ((!box && !big) || !cuid) return;
+    const r = await api(`events.php?action=for_contact&uid=${encodeURIComponent(cuid)}`);
+    const items = (r.data && r.data.items) || [];
+    const html = items.length ? items.map(e => {
+      const start = e.starts_at || '';
+      const when = e.all_day ? start.slice(0, 10) + ' 全天' : start.replace('T', ' ').slice(0, 16);
+      return `<div class="ce-contact-event" data-id="${e.id}">
+        <div class="ce-top"><b>${esc(e.title)}</b><span class="ce-time">${esc(when)}</span></div>
+        ${e.location ? `<div class="ce-meta">⌖ ${esc(e.location)}</div>` : ''}
+        ${e.rrule ? `<div class="ce-recur">🔁 重复</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="muted">还没有关联的日程</div>';
+    if (box) box.innerHTML = html;
+    if (big) big.innerHTML = html;
+    const bind = scope => $$(scope + ' .ce-contact-event').forEach(el => el.onclick = () => {
+      $('#modalMask').hidden = true;
+      $('#drawerMask') && ($('#drawerMask').hidden = true);
+      switchTab('calendar');
+      setTimeout(() => {
+        const ev = (typeof calEvents !== 'undefined' ? calEvents : []).find(x => x.id === +el.dataset.id);
+        if (ev) eventModal(ev);
+        else toast('请在日历中找到该日程');
+      }, 300);
+    });
+    if (box) bind('#contactEvents');
+    if (big) bind('#bigEvents');
   }
 
   // viewMode = false -> display, true -> edit form
@@ -290,6 +321,11 @@
             <button class="btn-sm" id="addMetaBlock">+ 加一栏</button>
             <button class="btn-sm btn-gold-solid" id="saveMeta">保存私人备忘</button>
           </div>
+        </div>
+        <div class="d-sec">
+          <h3>◈ 相关日程 <span class="muted" style="font-size:11px;font-weight:400">与日历双向关联</span></h3>
+          <div id="contactEvents"><div class="muted">载入中…</div></div>
+          <button class="btn-sm" id="addContactEvent" style="margin-top:8px">+ 为 TA 建日程</button>
         </div>
         <div class="d-sec">
           <h3>◈ 交流记录</h3>
@@ -596,6 +632,11 @@
     if ($('#delContactBtn')) $('#delContactBtn').onclick = deleteCurrentContact;
     if ($('#mergeBtn')) $('#mergeBtn').onclick = openMergeContact;
     if ($('#shareBtn')) $('#shareBtn').onclick = shareCurrentContact;
+    if ($('#addContactEvent')) $('#addContactEvent').onclick = () => {
+      $('#drawerMask') && ($('#drawerMask').hidden = true);
+      switchTab('calendar');
+      setTimeout(() => eventModal(null, c.uid), 150);
+    };
     const saveTags = async (cats) => {
       const r = await post('tags.php', { id: c.id, uid: c.uid, categories: cats });
       if (r.ok) { c.categories = cats; toast('标签已同步到手机'); openContact(c.id, true); }
@@ -734,6 +775,10 @@
             <div class="cc-tags">${c.categories.map(t => `<span class="cc-tag">${esc(t)}</span>`).join('') || '<span class="muted">未分组</span>'}</div>
           </div>
           <div class="d-sec">
+            <h3>◈ 相关日程</h3>
+            <div id="bigEvents"><div class="muted">载入中…</div></div>
+          </div>
+          <div class="d-sec">
             <h3>◈ 交流记录</h3>
             <div id="bigLogs">${c.interactions.map(i => `<div class="log-item"><span class="log-kind">${esc(i.kind)}</span>${esc(i.content)}<div class="log-meta">${esc(i.author)} · ${esc(i.happened_at)}</div></div>`).join('') || '<div class="muted">还没有交流记录</div>'}</div>
           </div>
@@ -742,6 +787,7 @@
     $('#modalMask').hidden = false;
     $('#modalBox').scrollTop = 0;
     $('#bigClose').onclick = () => closeModalWithGuard();
+    loadContactEvents(c.uid);
     // reuse the full-form bindings inside the modal
     bindEditForm();
     // load relationships involving this contact
@@ -1493,12 +1539,12 @@
   }
 
   // event editor modal — templates + smart defaults + all-day + grouped + delete
-  async function eventModal(ev) {
+  async function eventModal(ev, preUid) {
     const isEdit = !!ev;
     const title = isEdit ? '编辑日程' : '新建日程';
     const start = ev ? ev.starts_at : calSelected + ' 09:00';
     const end = ev ? ev.ends_at : calSelected + ' 10:00';
-    const uids = isEdit ? (ev.contact_uids || '').split(',').filter(Boolean) : [];
+    const uids = isEdit ? (ev.contact_uids || '').split(',').filter(Boolean) : (preUid ? [preUid] : []);
     const nameList = uids.map(u => ({ uid: u, name: calNames[u] || u.slice(0, 8) }));
     let evStartTime = start.slice(11, 16), evEndTime = end.slice(11, 16);
     let evAllDay = isEdit ? !!ev.all_day : false;
@@ -1549,7 +1595,6 @@
       <div class="ev-sec"><div class="ev-sec-title">参与</div>
         <label class="field"><span>关联联系人</span><input id="evWho" placeholder="输入姓名自动匹配" autocomplete="off"></label>
         <div id="evChips" class="ev-chips"></div>
-        ${!isEdit ? '<label class="ev-check"><input type="checkbox" id="evFollow" checked> 自动给每位关联联系人挂一条跟进记录</label>' : ''}
       </div>
       <div class="ev-sec"><div class="ev-sec-title">补充</div>
         <label class="field"><span>地点</span><input id="evLoc" value="${esc(ev?.location || '')}" placeholder="可选"></label>
@@ -1650,14 +1695,14 @@
         rrule: buildRrule(rf.value.replace('FREQ=', ''), rInt.value, rEnd.value, $('#evRuntil').value, $('#evRcount').value, $('#evStartDate').value),
         location: $('#evLoc').value.trim(), description: $('#evDesc').value.trim(),
         reminder_min: +$('#evRemind').value, contact_uids: picked.map(p => p.uid),
-        followup: $('#evFollow') ? $('#evFollow').checked : false,
       };
       if (isEdit) { payload.id = ev.id; payload.uid = ev.uid; }
       const r = await post('events.php?action=' + (isEdit ? 'update' : 'create'), payload);
       if (r.ok && r.data.ok) {
         $('#modalMask').hidden = true; $('#modalBox').className = 'modal';
-        toast(isEdit ? '日程已更新' : `已建日程${r.data.followups ? `，并挂了 ${r.data.followups} 条跟进` : ''}`);
+        toast(isEdit ? '日程已更新' : '日程已创建');
         loadCalendar();
+        if (typeof loadContactEvents === 'function' && $('#drawerMask') && !$('#drawerMask').hidden) loadContactEvents(currentContact?.uid);
       } else toast((r.data && r.data.error) || '保存失败');
     };
   }
