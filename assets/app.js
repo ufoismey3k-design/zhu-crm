@@ -1622,7 +1622,7 @@
         <label class="field"><span>说明</span><textarea id="evDesc" rows="3" placeholder="可选">${esc(ev?.description || '')}</textarea></label>
       </div>
       <div class="modal-actions ${isEdit?'with-del':''}">
-        ${isEdit ? '<button class="btn-sm ev-del" id="evDel">删除日程</button>' : '<span></span>'}
+        ${isEdit ? '<button class="btn-sm ev-del" id="evDel">删除日程</button>' : ''}
         <div><button class="btn-sm" id="evCancel">取消</button><button class="btn-gold" id="evSave" style="width:auto">保存</button></div>
       </div>`;
     $('#modalMask').hidden = false;

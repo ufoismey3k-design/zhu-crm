@@ -143,7 +143,9 @@ body{background:var(--bg);color:var(--txt);font-family:-apple-system,"PingFang S
 .modal{width:100%;max-width:480px;background:linear-gradient(160deg,#161620,#0c0c13);border:1px solid var(--gold-dim);border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.7)}
 .modal h3{color:var(--gold2);font-size:18px;margin-bottom:18px}
 .modal .field{margin-bottom:14px}
-.modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px}
+.modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;align-items:center}
+.modal-actions > div{display:flex;gap:10px;align-items:center}
+.modal-actions > div .btn-sm,.modal-actions > div .btn-gold{padding:10px 20px;font-size:14px;min-width:80px}
 .toast{position:fixed;bottom:30px;left:50%;transform:translateX(-50%) translateY(100px);z-index:99;padding:12px 24px;border-radius:10px;background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1a1505;font-weight:600;font-size:13px;opacity:0;transition:.35s;pointer-events:none}
 .toast.show{transform:translateX(-50%) translateY(0);opacity:1}
 
