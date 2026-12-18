@@ -23,8 +23,9 @@ body{background:var(--bg);color:var(--txt);font-family:-apple-system,"PingFang S
 .login-sub{color:var(--muted);margin:8px 0 30px;letter-spacing:2px;font-size:12px}
 .field{display:block;text-align:left;margin-bottom:16px}
 .field span{display:block;font-size:12px;color:var(--muted);margin-bottom:7px;letter-spacing:1px}
-.field input{width:100%;padding:12px 14px;background:#0a0a10;border:1px solid var(--line);border-radius:10px;color:var(--txt);font-size:14px;outline:none;transition:.2s}
-.field input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,175,55,.12)}
+.field input{width:100%;padding:12px 14px;background:#0a0a10;border:1px solid var(--line);border-radius:10px;color:var(--txt);font-size:14px;outline:none;transition:.2s;box-sizing:border-box}
+.field textarea{width:100%;padding:12px 14px;background:#0a0a10;border:1px solid var(--line);border-radius:10px;color:var(--txt);font-size:14px;outline:none;transition:.2s;box-sizing:border-box;resize:vertical;line-height:1.6;font-family:inherit}
+.field input:focus,.field textarea:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,175,55,.12)}
 .login-err{min-height:20px;color:var(--red);font-size:12px;margin-bottom:6px;text-align:left}
 .btn-gold{width:100%;padding:13px;border:none;border-radius:10px;background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1a1505;font-size:15px;font-weight:700;letter-spacing:1px;cursor:pointer;transition:.2s}
 .btn-gold:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(212,175,55,.35)}
@@ -364,10 +365,10 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .tp-ring{fill:none;stroke:var(--line);stroke-width:1}
 .tp-hand{stroke:var(--gold);stroke-width:2.5;stroke-linecap:round}
 .tp-center{fill:var(--gold)}
-.tp-num{fill:var(--txt);font-size:15px;font-weight:500}
-.tp-num.inner{fill:var(--muted);font-size:12px}
-.tp-num.sel{fill:#08080c;font-weight:700}
-.tp-num.sel{fill:var(--gold2)}
+.tp-num{fill:var(--muted);font-size:14px;font-weight:500;transition:font-size .12s,fill .12s}
+.tp-num.outer{fill:var(--txt);font-size:17px}
+.tp-num.sel{fill:var(--gold2);font-size:19px;font-weight:600}
+.tp-num:hover{fill:var(--gold2);font-size:19px;font-weight:600}
 
 /* time picker sits above the event modal */
 .tp-mask{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:20px}
@@ -420,3 +421,7 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .ce-contact-event .ce-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .ce-contact-event .ce-time{font-size:11px;color:var(--muted)}
 .ce-contact-event .ce-meta,.ce-contact-event .ce-recur{font-size:11px;color:var(--muted);margin-top:3px}
+
+/* fallback textarea styling (any textarea not already themed) */
+.modal textarea:not(.note-area):not(.mb-text){width:100%;box-sizing:border-box;background:#0a0a10;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:10px 12px;font-size:13px;outline:none;resize:vertical;line-height:1.6;font-family:inherit}
+.modal textarea:focus{border-color:var(--gold)}

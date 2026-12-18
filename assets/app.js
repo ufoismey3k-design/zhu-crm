@@ -918,6 +918,16 @@
     $('#tpMask').hidden = false;
 
     const svg = $('#tpSvg');
+    // Enlarge the ring under the cursor; when not hovering, restore to the ring
+    // the selected value sits on. CSS :hover handles the single hovered digit.
+    const setHoverRing = (ring) => {
+      $$('#tpNumbers .tp-num').forEach(n => {
+        const isInner = n.getAttribute('data-ring') === 'in';
+        const base = (isInner === activeInner()) || n.classList.contains('sel');
+        n.classList.toggle('outer', ring ? (isInner === (ring === 'in')) : base);
+      });
+    };
+    const activeInner = () => stage === 'hour' ? hh >= 13 : false;
     const render = () => {
       $('#tpH').textContent = String(hh).padStart(2, '0');
       $('#tpM').textContent = String(mm).padStart(2, '0');
@@ -929,20 +939,30 @@
       const vals = stage === 'hour'
         ? [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0]
         : [0,5,10,15,20,25,30,35,40,45,50,55];
+      // The ring the selected value sits on gets the larger font.
+      const activeIn = activeInner();
       vals.forEach((v, i) => {
         const isHour = stage === 'hour';
         const angle = (i / vals.length) * Math.PI * 2 - Math.PI / 2;
-        const r = isHour && v >= 13 ? innerR : R;
+        const isInnerPos = isHour && v >= 13;      // physical ring position (layout)
+        const r = isInnerPos ? innerR : R;
         const x = cx + Math.cos(angle) * r;
         const y = cy + Math.sin(angle) * r;
         const sel = isHour ? v === hh : v === mm;
         const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         t.setAttribute('x', x); t.setAttribute('y', y + 6);
         t.setAttribute('text-anchor', 'middle');
-        t.setAttribute('class', 'tp-num' + (sel ? ' sel' : '') + (isHour && v >= 13 ? ' inner' : ''));
-        t.appendChild(document.createTextNode(isHour ? (v === 0 ? '00' : String(v)) : String(v).padStart(2, '0')));
+        // active ring = the ring the selected value sits on → larger font
+        const onActiveRing = !isHour || (isInnerPos === activeIn);
+        let cls = 'tp-num' + (sel ? ' sel' : '') + (onActiveRing ? ' outer' : '');
+        t.setAttribute('class', cls);
+        t.appendChild(document.createTextNode(isHour ? String(v).padStart(2, '0') : String(v).padStart(2, '0')));
         t.style.cursor = 'pointer';
+        t.setAttribute('data-ring', isInnerPos ? 'in' : 'out');
         t.addEventListener('click', () => pick(v));
+        // hovering a number enlarges its whole ring (layout stays put)
+        t.addEventListener('mouseenter', () => setHoverRing(isInnerPos ? 'in' : 'out'));
+        t.addEventListener('mouseleave', () => setHoverRing(null));
         g.appendChild(t);
       });
       // hand angle
@@ -1599,7 +1619,7 @@
       <div class="ev-sec"><div class="ev-sec-title">补充</div>
         <label class="field"><span>地点</span><input id="evLoc" value="${esc(ev?.location || '')}" placeholder="可选"></label>
         <label class="field"><span>提前提醒</span><select id="evRemind">${remindHTML(ev?.reminder_min ?? 15)}</select></label>
-        <label class="field"><span>说明</span><textarea id="evDesc" rows="2" placeholder="可选">${esc(ev?.description || '')}</textarea></label>
+        <label class="field"><span>说明</span><textarea id="evDesc" rows="3" placeholder="可选">${esc(ev?.description || '')}</textarea></label>
       </div>
       <div class="modal-actions ${isEdit?'with-del':''}">
         ${isEdit ? '<button class="btn-sm ev-del" id="evDel">删除日程</button>' : '<span></span>'}
