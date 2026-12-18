@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS contacts_index (
   full_json MEDIUMTEXT,
   card_etag VARCHAR(64) DEFAULT '',
   card_mtime INT DEFAULT 0,
+  content_fp CHAR(32) DEFAULT NULL,
   synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_name (name),
   INDEX idx_owner (owner_id),

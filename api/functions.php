@@ -140,6 +140,27 @@ function vcard_escape(string $s): string {
     return str_replace(['\\', "\n", ',', ';'], ['\\\\', '\\n', '\\,', '\\;'], $s);
 }
 
+/**
+ * Content fingerprint of a raw vCard, normalized against cosmetic churn.
+ * DAVx5 may reformat a card (line order, CRLF, blank lines) without changing
+ * its meaning — Baikal's etag is md5(raw bytes), so it changes anyway. This
+ * fingerprint sorts meaningful lines so we can tell "real change" from
+ * "reformat" and avoid spurious sync/overwrites of starred/meta.
+ */
+function vcard_fingerprint(string $raw): string {
+    $raw = str_replace(["\r\n", "\r"], "\n", $raw);
+    $lines = [];
+    foreach (explode("\n", $raw) as $ln) {
+        $ln = rtrim($ln, " \t");
+        if ($ln === '') continue;
+        $up = strtoupper($ln);
+        if ($up === 'BEGIN:VCARD' || $up === 'END:VCARD') continue;
+        $lines[] = $ln;
+    }
+    sort($lines, SORT_STRING);
+    return md5(implode("\n", $lines));
+}
+
 // Map parsed vCard to a friendly array
 function vcard_to_contact(array $card, int $id): array {
     $get = function (string $key) use ($card): string {
@@ -301,14 +322,15 @@ function mirror_refresh_card(int $cardId): string {
         $m['visibility'] ?? 'private', $m ? (int)$m['starred'] : 0, $m['note'] ?? null,
         json_encode($c, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         (string)($row['etag'] ?? ''), (int)($row['lastmodified'] ?? 0),
+        vcard_fingerprint((string)$row['carddata']),
     ];
     $exists = db()->prepare('SELECT 1 FROM contacts_index WHERE uid=?');
     $exists->execute([$uid]);
     if ($exists->fetchColumn()) {
-        db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, full_json=?, card_etag=?, card_mtime=?, synced_at=NOW() WHERE uid=?')
+        db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, full_json=?, card_etag=?, card_mtime=?, content_fp=?, synced_at=NOW() WHERE uid=?')
             ->execute([...$vals, $uid]);
     } else {
-        db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime, content_fp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
             ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1)]);
     }
     return $uid;

@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-19（续 7）
+
+### ETag + 内容指纹双校验（借鉴 nametag）
+
+- 背景：Baikal 的 etag 就是 `md5(carddata 原始字节)`。DAVx⁵ 只要重排字段顺序或改换行，字节就变、etag 就变，rebuild 会误判成"手机改了"——可能覆盖 web 的 starred/note。
+- 借鉴 nametag 的 ETag + 指纹双校验：`vcard_fingerprint()` 把 vCard 统一行尾、忽略空行、按行排序后取 md5——语义相同则指纹相同。`contacts_index` 加 `content_fp` 字段。
+- rebuild_index.php 增量逻辑：ETag 变了之后先比指纹——指纹一致只更新 etag/mtime、不碰 starred/note、记为 reformat；指纹真变了才完整重建并回填星标。
+- 实测：原卡与重排卡的字节 md5 不同（ac5b… vs b0e6…）但内容指纹相同（9b048d…），双校验有效。全量重建 1659 张卡全部填充指纹，增量 rebuild 无噪声。
+- 注：这是 functions.php 拆分后的第一次改动——整文件上传、无密码风险，验证了拆分的价值。
+
 ## 2026-12-19（续 6）
 
 ### 配置拆分：凭据与函数物理隔离
