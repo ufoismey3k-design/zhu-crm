@@ -16,7 +16,7 @@
 
   // ---------- preferences (localStorage, instant apply) ----------
   const PREFS_KEY = 'zhu_crm_prefs';
-  const prefs = Object.assign({ pageSize: 50, sort: 'card', density: 'comfy', scope: 'all', avatar: 'round' },
+  const prefs = Object.assign({ pageSize: 50, sort: 'card', density: 'comfy', scope: 'all', avatar: 'round', weekStart: 0 },
     (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; } })());
   function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
   function applyPrefs() {
@@ -1007,6 +1007,7 @@
       <label class="field"><span>默认查看范围</span><select id="setScope"><option value="all" ${prefs.scope==='all'?'selected':''}>全部</option><option value="shared" ${prefs.scope==='shared'?'selected':''}>公客</option><option value="mine" ${prefs.scope==='mine'?'selected':''}>私客</option><option value="starred" ${prefs.scope==='starred'?'selected':''}>星标</option></select></label>
       <label class="field"><span>列表密度</span><select id="setDensity"><option value="comfy" ${prefs.density==='comfy'?'selected':''}>舒适</option><option value="dense" ${prefs.density==='dense'?'selected':''}>紧凑（一屏看更多）</option></select></label>
       <label class="field"><span>头像形状</span><select id="setAvatar"><option value="round" ${prefs.avatar==='round'?'selected':''}>圆形</option><option value="square" ${prefs.avatar==='square'?'selected':''}>圆角方形</option></select></label>
+      <label class="field"><span>日历每周起始</span><select id="setWeekStart"><option value="0" ${(+prefs.weekStart||0)===0?'selected':''}>周日</option><option value="1" ${(+prefs.weekStart||0)===1?'selected':''}>周一</option></select></label>
       <div class="set-divider"></div>
       <h4 style="margin:0 0 10px;font-size:13px;color:var(--gold2)">修改密码</h4>
       <p class="muted" style="font-size:11px;margin-bottom:10px">修改后网页登录和手机 DAVx5 同步密码会一并更新</p>
@@ -1027,14 +1028,17 @@
       prefs.scope = $('#setScope').value;
       prefs.density = $('#setDensity').value;
       prefs.avatar = $('#setAvatar').value;
+      const weekStartChanged = (+prefs.weekStart || 0) !== +$('#setWeekStart').value;
+      prefs.weekStart = +$('#setWeekStart').value;
       savePrefs();
       const scopeChanged = scope !== prefs.scope;
       applyPrefs();
       page = 1;
       loadContacts();
+      if (weekStartChanged && typeof renderCalendar === 'function' && $('#calMonth')) renderCalendar();
       toast('设置已生效');
     };
-    ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar'].forEach(s => $(s).onchange = apply);
+    ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
     $('#setDone').onclick = () => { $('#modalMask').hidden = true; };
     // change password: verify old, update CRM hash + Baikal DAV digest together
     $('#pwdChange').onclick = async () => {
@@ -1139,14 +1143,17 @@
 
   function renderCalendar() {
     $('#calTitle').textContent = `${calYear} 年 ${calMonth + 1} 月`;
+    const ws = +(prefs.weekStart ?? 0); // 0 = Sunday, 1 = Monday
     const firstDow = new Date(calYear, calMonth, 1).getDay();
+    const offset = (firstDow - ws + 7) % 7;
     const days = new Date(calYear, calMonth + 1, 0).getDate();
     const prevDays = new Date(calYear, calMonth, 0).getDate();
     const today = new Date().toISOString().slice(0, 10);
     const cells = [];
     const dowNames = ['日','一','二','三','四','五','六'];
-    for (const d of dowNames) cells.push(`<div class="cal-dow">${d}</div>`);
-    for (let i = 0; i < firstDow; i++) cells.push(`<div class="cal-cell other">${prevDays - firstDow + 1 + i}</div>`);
+    const ordered = Array.from({length: 7}, (_, i) => dowNames[(ws + i) % 7]);
+    for (const d of ordered) cells.push(`<div class="cal-dow">${d}</div>`);
+    for (let i = 0; i < offset; i++) cells.push(`<div class="cal-cell other">${prevDays - offset + 1 + i}</div>`);
     for (let d = 1; d <= days; d++) {
       const date = ymd(calYear, calMonth, d);
       const evs = calEvents.filter(e => evDate(e) === date);
@@ -1154,7 +1161,7 @@
       const marks = evs.slice(0, 3).map(e => `<span class="cal-mark${e.rrule ? ' rec' : ''}" title="${esc(e.title)}${e.rrule ? '（重复）' : ''}"></span>`).join('');
       cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${marks}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</div>`);
     }
-    const total = firstDow + days;
+    const total = offset + days;
     const fill = (7 - total % 7) % 7;
     for (let i = 1; i <= fill; i++) cells.push(`<div class="cal-cell other">${i}</div>`);
     $('#calMonth').innerHTML = cells.join('');
