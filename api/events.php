@@ -11,7 +11,10 @@ $in = in_array($method, ['POST', 'DELETE'], true)
 // DELETE may also arrive with id in the query string
 if ($method === 'DELETE' && !isset($in['id']) && isset($_GET['id'])) $in['id'] = $_GET['id'];
 
-const CAL_ID = 1;
+// Per-user Baikal calendar / addressbook, resolved from the logged-in CRM user
+$CAL_ID = user_cal_id((int)$u['id'], (string)$u['username']);
+$AB_ID  = user_ab_id((int)$u['id'], (string)$u['username']);
+$OWNER_ID = (int)$u['id'];
 
 /** iCalendar text folding at 75 octets (RFC 5545). */
 function ical_fold(string $line): string {
@@ -52,7 +55,8 @@ function build_ical(array $e): string {
         // standard ATTENDEE so the phone calendar shows linked people
         $nameMap = [];
         $in = implode(',', array_fill(0, count($e['contact_uids']), '?'));
-        $ns = db()->prepare("SELECT uid, name FROM contacts_index WHERE uid IN ($in)");
+        $ownerId = (int)($e['_owner_id'] ?? 0);
+        $ns = db()->prepare("SELECT uid, name FROM contacts_index WHERE uid IN ($in)" . ($ownerId ? ' AND owner_id=' . $ownerId : ''));
         $ns->execute($e['contact_uids']);
         foreach ($ns as $r) $nameMap[$r['uid']] = $r['name'];
         foreach ($e['contact_uids'] as $cu) {
@@ -82,7 +86,7 @@ function has_rrule_columns(): bool {
     return $has;
 }
 
-/** RRULE (FREQ=DAILY|WEEKLY|MONTHLY[;INTERVAL=n][;BYDAY=MO,WE][;COUNT=n]) — we store it as-is and also keep normalized columns. */
+/** RRULE (FREQ=DAILY|WEEKLY|MONTHLY[;INTERVAL=n][;BYDAY=MO,WE][;COUNT=n]) — stored as-is + normalized columns. */
 function rrule_normalize(string $r): string {
     $r = strtoupper(trim($r));
     if ($r === '') return '';
@@ -133,16 +137,15 @@ function expand_events(array $items, string $from, string $to): array {
         for ($k = 0; $k < 4000; $k++) {
             if ($freq === 'DAILY') $day = strtotime("+$k days", $startDay);
             elseif ($freq === 'WEEKLY') $day = strtotime('+' . ($k * 7 * $interval) . ' days', $startDay);
-            else { // MONTHLY: same day-of-month, skip months that don't have it
+            else {
                 $mk = $k * $interval;
                 $day = strtotime('+' . $mk . ' months', $startDay);
                 if ((int)date('j', $day) !== (int)date('j', $startDay)) { if ($day - $dur > $tTo) break; continue; }
             }
             if ($day > $tTo + 86400 * 2) break;
-            if ($day < $startDay) continue; // strtotime('+N months') overflowed past month end
+            if ($day < $startDay) continue;
             if ($until !== null && $day > $until) break;
             if ($freq === 'WEEKLY' && $byday) {
-                // BYDAY: emit each listed weekday in that week (starting from the master's week)
                 $weekStart = strtotime('-' . (int)date('w', $startDay) . ' days', $day);
                 $hits = [];
                 foreach ($byday as $dw) { if ($dw >= 0) $hits[] = strtotime("+$dw days", $weekStart) + $timeOfDay; }
@@ -166,39 +169,37 @@ function expand_events(array $items, string $from, string $to): array {
 }
 
 /** Bump CalDAV sync token so DAVx5 picks up the change. */
-function bump_sync(string $uri, int $op): void {
+function bump_sync(string $uri, int $op, int $calId): void {
     $bak = db('baikal');
-    $bak->prepare('UPDATE calendars SET synctoken=synctoken+1 WHERE id=?')->execute([CAL_ID]);
+    $bak->prepare('UPDATE calendars SET synctoken=synctoken+1 WHERE id=?')->execute([$calId]);
     $bak->prepare('INSERT INTO calendarchanges (uri, synctoken, calendarid, operation) VALUES (?, (SELECT synctoken FROM calendars WHERE id=?), ?, ?)')
-        ->execute([$uri, CAL_ID, CAL_ID, $op]);
+        ->execute([$uri, $calId, $calId, $op]);
 }
 
-function save_mirror(int $objId, array $e) {
+function save_mirror(int $objId, array $e, int $ownerId) {
     $cols = [
-        'obj_id' => $objId, 'uid' => $e['uid'], 'title' => $e['title'],
+        'obj_id' => $objId, 'owner_id' => $ownerId, 'uid' => $e['uid'], 'title' => $e['title'],
         'starts_at' => $e['starts_at'], 'ends_at' => $e['ends_at'],
         'all_day' => !empty($e['all_day']) ? 1 : 0,
         'location' => $e['location'] ?? '', 'description' => $e['description'] ?? '',
         'reminder_min' => (int)($e['reminder_min'] ?? 15),
         'contact_uids' => implode(',', $e['contact_uids'] ?? []),
         'etag' => $e['etag'] ?? '',
-        'rrule' => $e['rrule'] ?? null,
-        'rrule_until' => rrule_until((string)($e['rrule'] ?? '')),
     ];
-    $withRrule = has_rrule_columns();
-    if ($withRrule) {
-        $st = db()->prepare('INSERT INTO events_index (obj_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag,rrule,rrule_until)
-            VALUES (:obj_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag,:rrule,:rrule_until)
-            ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
+    if (has_rrule_columns()) {
+        $cols['rrule'] = $e['rrule'] ?? null;
+        $cols['rrule_until'] = rrule_until((string)($e['rrule'] ?? ''));
+        $st = db()->prepare('INSERT INTO events_index (obj_id,owner_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag,rrule,rrule_until)
+            VALUES (:obj_id,:owner_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag,:rrule,:rrule_until)
+            ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),owner_id=VALUES(owner_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
             all_day=VALUES(all_day),location=VALUES(location),description=VALUES(description),reminder_min=VALUES(reminder_min),
             contact_uids=VALUES(contact_uids),etag=VALUES(etag),rrule=VALUES(rrule),rrule_until=VALUES(rrule_until)');
     } else {
-        $st = db()->prepare('INSERT INTO events_index (obj_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag)
-            VALUES (:obj_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag)
-            ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
+        $st = db()->prepare('INSERT INTO events_index (obj_id,owner_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag)
+            VALUES (:obj_id,:owner_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag)
+            ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),owner_id=VALUES(owner_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
             all_day=VALUES(all_day),location=VALUES(location),description=VALUES(description),reminder_min=VALUES(reminder_min),
             contact_uids=VALUES(contact_uids),etag=VALUES(etag)');
-        unset($cols['rrule'], $cols['rrule_until']);
     }
     $st->execute($cols);
     return (int)(db()->lastInsertId() ?: ($e['_id'] ?? 0));
@@ -208,38 +209,33 @@ function save_mirror(int $objId, array $e) {
 if ($action === 'list' && $method === 'GET') {
     $from = $_GET['from'] ?? date('Y-m-01');
     $to = $_GET['to'] ?? date('Y-m-t', strtotime($from . ' +1 month'));
-    $st = db()->prepare('SELECT * FROM events_index WHERE ends_at >= ? AND starts_at <= ? ORDER BY starts_at');
-    $st->execute([$from . ' 00:00:00', $to . ' 23:59:59']);
+    $st = db()->prepare('SELECT * FROM events_index WHERE owner_id=? AND ends_at >= ? AND starts_at <= ? ORDER BY starts_at');
+    $st->execute([$OWNER_ID, $from . ' 00:00:00', $to . ' 23:59:59']);
     $items = $st->fetchAll();
-    // recurring events: the master may start before the visible range -> also fetch masters with a rule
+    // recurring masters whose first occurrence is before the visible range
     if (has_rrule_columns()) {
-        $st2 = db()->prepare("SELECT * FROM events_index WHERE rrule IS NOT NULL AND rrule <> '' AND starts_at < ? AND (rrule_until IS NULL OR rrule_until >= ?)");
-        $st2->execute([$from . ' 00:00:00', substr($from, 0, 10) . ' 00:00:00']);
-        $seen = array_flip(array_map(fn($r) => $r['id'], $items));
-        foreach ($st2 as $m) if (!isset($seen[$m['id']])) $items[] = $m;
+        $st2 = db()->prepare("SELECT * FROM events_index WHERE owner_id=? AND rrule IS NOT NULL AND rrule <> '' AND starts_at < ? AND (rrule_until IS NULL OR rrule_until >= ?)");
+        $st2->execute([$OWNER_ID, $from . ' 00:00:00', $from . ' 00:00:00']);
+        $items = array_merge($items, $st2->fetchAll());
+        $items = expand_events($items, substr($from, 0, 10), substr($to, 0, 10));
     }
-    $items = expand_events($items, substr($from, 0, 10), substr($to, 0, 10));
-    // resolve linked contact names in one query
+    // resolve linked contact names in one query (only this owner's contacts)
     $uids = [];
     foreach ($items as $it) foreach (explode(',', (string)$it['contact_uids']) as $cu) if ($cu !== '') $uids[] = $cu;
     $names = [];
     if ($uids) {
         $in = implode(',', array_fill(0, count($uids), '?'));
-        $ns = db()->prepare("SELECT uid, name FROM contacts_index WHERE uid IN ($in)");
-        $ns->execute(array_values(array_unique($uids)));
+        $ns = db()->prepare("SELECT uid, name FROM contacts_index WHERE owner_id=? AND uid IN ($in)");
+        $ns->execute(array_merge([$OWNER_ID], $uids));
         foreach ($ns as $r) $names[$r['uid']] = $r['name'];
-    }
-    // strip internal helper keys unless the caller wants them (used for calendar export)
-    if (empty($_GET['raw'])) {
-        foreach ($items as $i => $it) { unset($items[$i]['_start'], $items[$i]['_end']); }
     }
     json_out(['items' => $items, 'names' => $names]);
 }
 
 // ---- get one ----
 if ($action === 'get' && $method === 'GET') {
-    $st = db()->prepare('SELECT * FROM events_index WHERE id=?');
-    $st->execute([(int)($_GET['id'] ?? 0)]);
+    $st = db()->prepare('SELECT * FROM events_index WHERE id=? AND owner_id=?');
+    $st->execute([(int)($_GET['id'] ?? 0), $OWNER_ID]);
     $r = $st->fetch();
     if (!$r) json_out(['error' => 'not found'], 404);
     json_out(['item' => $r]);
@@ -264,6 +260,7 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
         'reminder_min' => (int)($in['reminder_min'] ?? 15),
         'contact_uids' => $contacts,
         'rrule' => rrule_normalize((string)($in['rrule'] ?? '')),
+        '_owner_id' => $OWNER_ID,
     ];
     $raw = build_ical($e);
     $etag = md5($raw);
@@ -272,27 +269,26 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
     $bak = db('baikal');
 
     if ($action === 'update') {
-        $st = db()->prepare('SELECT obj_id, uid FROM events_index WHERE id=?');
-        $st->execute([(int)($in['id'] ?? 0)]);
+        $st = db()->prepare('SELECT obj_id, uid FROM events_index WHERE id=? AND owner_id=?');
+        $st->execute([(int)($in['id'] ?? 0), $OWNER_ID]);
         $old = $st->fetch();
         if (!$old) json_out(['error' => 'event not found'], 404);
         $objId = (int)$old['obj_id'];
-        $uri = $uid . '.ics';
-        $bak->prepare('UPDATE calendarobjects SET calendardata=?, etag=?, size=?, lastmodified=?, uid=?, firstoccurence=?, lastoccurence=? WHERE id=?')
-            ->execute([$raw, $etag, strlen($raw), time(), $uid, strtotime($start), strtotime($end), $objId]);
-        save_mirror($objId, $e);
-        bump_sync($uri, 2); // 2 = updated
+        $bak->prepare('UPDATE calendarobjects SET calendardata=?, etag=?, size=?, lastmodified=?, uid=? WHERE id=?')
+            ->execute([$raw, $etag, strlen($raw), time(), $uid, $objId]);
+        save_mirror($objId, $e, $OWNER_ID);
+        bump_sync($uri, 2, $CAL_ID); // 2 = updated
         json_out(['ok' => true, 'id' => (int)$in['id'], 'uid' => $uid]);
     }
 
     $bak->prepare('INSERT INTO calendarobjects (calendarid, uri, calendardata, lastmodified, etag, size, componenttype, firstoccurence, lastoccurence, uid)
         VALUES (?,?,?,?,?,?,?,?,?,?)')->execute([
-        CAL_ID, $uri, $raw, time(), $etag, strlen($raw), 'VEVENT',
+        $CAL_ID, $uri, $raw, time(), $etag, strlen($raw), 'VEVENT',
         strtotime($start), strtotime($end), $uid,
     ]);
     $objId = (int)$bak->lastInsertId();
-    $mirrorId = save_mirror($objId, $e);
-    bump_sync($uri, 1); // 1 = created
+    $mirrorId = save_mirror($objId, $e, $OWNER_ID);
+    bump_sync($uri, 1, $CAL_ID); // 1 = created
 
     // Auto follow-up: attach an interaction note to every linked contact
     $added = 0;
@@ -300,7 +296,10 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
         $when = substr($start, 0, 16);
         $note = '日程：' . $e['title'] . ($e['location'] ? ' @' . $e['location'] : '');
         $ins = db()->prepare('INSERT INTO interactions (uid, author_id, kind, content, happened_at) VALUES (?,?,?,?,?)');
+        $ownChk = db()->prepare('SELECT 1 FROM contacts_index WHERE uid=? AND owner_id=?');
         foreach ($contacts as $cu) {
+            $ownChk->execute([$cu, $OWNER_ID]);
+            if (!$ownChk->fetchColumn()) continue; // only attach to own contacts
             $ins->execute([$cu, $u['id'], 'meeting', $note, $when . ':00']);
             $added++;
         }
@@ -311,13 +310,13 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
 // ---- delete ----
 if ($method === 'DELETE') {
     $id = (int)($in['id'] ?? 0);
-    $st = db()->prepare('SELECT obj_id, uid FROM events_index WHERE id=?');
-    $st->execute([$id]);
+    $st = db()->prepare('SELECT obj_id, uid FROM events_index WHERE id=? AND owner_id=?');
+    $st->execute([$id, $OWNER_ID]);
     $r = $st->fetch();
     if (!$r) json_out(['ok' => true]);
     db('baikal')->prepare('DELETE FROM calendarobjects WHERE id=?')->execute([$r['obj_id']]);
     db()->prepare('DELETE FROM events_index WHERE id=?')->execute([$id]);
-    bump_sync($r['uid'] . '.ics', 3); // 3 = deleted
+    bump_sync($r['uid'] . '.ics', 3, $CAL_ID); // 3 = deleted
     json_out(['ok' => true]);
 }
 

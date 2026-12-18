@@ -78,8 +78,8 @@ if ($action === 'commit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $in = json_decode(file_get_contents('php://input'), true) ?: [];
     $cards = $in['cards'] ?? [];
     if (!is_array($cards) || !$cards) json_out(['error' => 'no cards'], 400);
-    // pick the first addressbook (our single book)
-    $ab = db('baikal')->query('SELECT id FROM addressbooks LIMIT 1')->fetchColumn();
+    // import into the current user's own addressbook
+    $ab = user_ab_id((int)$u['id'], (string)$u['username']);
     if (!$ab) json_out(['error' => 'no addressbook'], 500);
     $added = 0; $skipped = 0;
     $bak = db('baikal');

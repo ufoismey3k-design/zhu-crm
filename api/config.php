@@ -1,17 +1,20 @@
 <?php
 declare(strict_types=1);
-// zhu CRM config
-define('CRM_DB_HOST', '127.0.0.1');
-define('CRM_DB_NAME', 'zhu_crm');
-define('CRM_DB_USER', 'crmuser');
-define('CRM_DB_PASS', getenv('CRM_DB_PASS') ?: 'CHANGE_ME');
+// zhu CRM config — credentials come from environment variables (never commit real passwords)
+// Set these in your web server env / .htaccess / php-fpm pool config before deployment.
+define('CRM_DB_HOST', getenv('CRM_DB_HOST') ?: '127.0.0.1');
+define('CRM_DB_NAME', getenv('CRM_DB_NAME') ?: 'zhu_crm');
+define('CRM_DB_USER', getenv('CRM_DB_USER') ?: 'crmuser');
+define('CRM_DB_PASS', getenv('CRM_DB_PASS') ?: 'CHANGE_ME_CRM_DB_PASSWORD');
 
 // Baikal DB (read contacts, write CATEGORIES back to vCard)
-define('BAIKAL_DB_NAME', 'baikal');
-define('BAIKAL_DB_USER', 'baikaluser');
-define('BAIKAL_DB_PASS', getenv('BAIKAL_DB_PASS') ?: 'CHANGE_ME');
+define('BAIKAL_DB_NAME', getenv('BAIKAL_DB_NAME') ?: 'baikal');
+define('BAIKAL_DB_USER', getenv('BAIKAL_DB_USER') ?: 'baikaluser');
+define('BAIKAL_DB_PASS', getenv('BAIKAL_DB_PASS') ?: 'CHANGE_ME_BAIKAL_DB_PASSWORD');
 
-define('CRM_SESSION', 'crmsession');
+define('CRM_SESSION', getenv('CRM_SESSION') ?: 'crmsession');
+// email domain used when auto-creating DAV principals for new users
+define('DAV_EMAIL_DOMAIN', getenv('DAV_EMAIL_DOMAIN') ?: 'zhu.gd');
 
 function db(string $which = 'crm'): PDO {
     static $pdo = [];
@@ -63,6 +66,49 @@ function require_user(): array {
     $u = current_user();
     if (!$u) json_out(['error' => 'unauthorized'], 401);
     return $u;
+}
+
+/** Assert a Baikal card (by numeric id) belongs to the given CRM user. Exits 404 if not. */
+function assert_card_owner(int $cardId, int $userId): void {
+    $bak = db('baikal');
+    $st = $bak->prepare('SELECT carddata FROM cards WHERE id=?');
+    $st->execute([$cardId]);
+    $raw = $st->fetchColumn();
+    if ($raw === false) json_out(['error' => 'contact not found'], 404);
+    $card = parse_vcard((string)$raw);
+    $uid = $card['UID'][0]['value'] ?? '';
+    $cs = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
+    $cs->execute([$uid]);
+    if ((int)$cs->fetchColumn() !== $userId) json_out(['error' => 'not found'], 404);
+}
+
+/** Baikal addressbook id owned by a CRM user (by username -> principals/zhu). Creates one if missing. */
+function user_ab_id(int $crmUserId, string $username): int {
+    $bak = db('baikal');
+    $st = $bak->prepare('SELECT id FROM addressbooks WHERE principaluri=? LIMIT 1');
+    $st->execute(['principals/' . $username]);
+    $id = $st->fetchColumn();
+    if ($id) return (int)$id;
+    // lazily create addressbook + principal for a user that has none
+    $bak->prepare('INSERT IGNORE INTO principals (uri,email,displayname) VALUES (?,?,?)')
+        ->execute(['principals/' . $username, $username . '@' . DAV_EMAIL_DOMAIN, $username]);
+    $bak->prepare('INSERT INTO addressbooks (principaluri,displayname,uri,description,synctoken) VALUES (?,?,?,?,1)')
+        ->execute(['principals/' . $username, 'Default Address Book', 'default', 'Default Address Book for ' . $username]);
+    return (int)$bak->lastInsertId();
+}
+
+/** Baikal calendar id owned by a CRM user. Creates one if missing. */
+function user_cal_id(int $crmUserId, string $username): int {
+    $bak = db('baikal');
+    $st = $bak->prepare('SELECT c.id FROM calendars c JOIN calendarinstances ci ON ci.calendarid=c.id WHERE ci.principaluri=? LIMIT 1');
+    $st->execute(['principals/' . $username]);
+    $id = $st->fetchColumn();
+    if ($id) return (int)$id;
+    $bak->prepare('INSERT INTO calendars (synctoken,components) VALUES (1,"VEVENT,VTODO,VJOURNAL")')->execute();
+    $cid = (int)$bak->lastInsertId();
+    $bak->prepare('INSERT INTO calendarinstances (calendarid,principaluri,access,displayname,uri,description,calendarorder,timezone,transparent,share_invitestatus) VALUES (?,?,1,"Default calendar","default","Default calendar",0,"Asia/Shanghai",0,2)')
+        ->execute([$cid, 'principals/' . $username]);
+    return $cid;
 }
 
 // Unfold vCard folded lines and parse into [key => [params, values]]
@@ -221,10 +267,20 @@ function mirror_update_meta(string $uid): void {
 
 /** Re-parse one Baikal card and upsert its full mirror row. Returns uid or ''. */
 function mirror_refresh_card(int $cardId): string {
-    $st = db('baikal')->prepare('SELECT id, carddata, etag, lastmodified FROM cards WHERE id=?');
+    $st = db('baikal')->prepare('SELECT id, addressbookid, carddata, etag, lastmodified FROM cards WHERE id=?');
     $st->execute([$cardId]);
     $row = $st->fetch();
     if (!$row) return '';
+    // owner from the card's addressbook principal
+    $ownerId = 1;
+    $abs = db('baikal')->prepare('SELECT principaluri FROM addressbooks WHERE id=?');
+    $abs->execute([(int)$row['addressbookid']]);
+    $pu = $abs->fetchColumn();
+    if ($pu) {
+        $us = db()->prepare('SELECT id FROM users WHERE username=?');
+        $us->execute([basename((string)$pu)]);
+        $ownerId = (int)($us->fetchColumn() ?: 1);
+    }
     $c = vcard_to_contact(parse_vcard((string)$row['carddata']), $cardId);
     $uid = $c['uid'];
     if ($uid === '') return '';
@@ -253,8 +309,8 @@ function mirror_refresh_card(int $cardId): string {
         db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, full_json=?, card_etag=?, card_mtime=?, synced_at=NOW() WHERE uid=?')
             ->execute([...$vals, $uid]);
     } else {
-        db()->prepare('INSERT INTO contacts_index (uid, card_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            ->execute([$uid, ...$vals]);
+        db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1)]);
     }
     return $uid;
 }

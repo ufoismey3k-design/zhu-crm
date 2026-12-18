@@ -44,12 +44,15 @@ if ($action === 'list') {
 
     // Mirror is authoritative for list. Join contact_meta only for owner_id.
     $sort = (($_GET['sort'] ?? 'card') === 'name') ? 'i.name' : 'i.card_id';
-    $rows = db()->query(
-        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, m.owner_id
+    // STRICT per-user isolation: only this owner's contacts are ever listed.
+    $rows = db()->prepare(
+        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, i.owner_id
          FROM contacts_index i
-         LEFT JOIN contact_meta m ON m.uid = i.uid
+         WHERE i.owner_id = ?
          ORDER BY ' . $sort
-    )->fetchAll();
+    );
+    $rows->execute([(int)$u['id']]);
+    $rows = $rows->fetchAll();
 
     $matched = [];  // full contact objects for ALL matches (only slice is json-encoded to client)
     $cats = [];
@@ -97,10 +100,10 @@ if ($action === 'qs') {
     $q = trim($_GET['q'] ?? '');
     if ($q === '') json_out(['items' => []]);
     $st = db()->prepare('SELECT uid, name, org, first_phone FROM contacts_index
-                         WHERE name LIKE ? OR search_blob LIKE ?
+                         WHERE owner_id=? AND (name LIKE ? OR search_blob LIKE ?)
                          ORDER BY (name LIKE ?) DESC, name LIMIT 12');
     $like = '%' . $q . '%';
-    $st->execute([$like, $like, $like]);
+    $st->execute([(int)$u['id'], $like, $like, $like]);
     $items = [];
     foreach ($st->fetchAll() as $r) {
         $items[] = [
@@ -134,6 +137,10 @@ if ($action === 'get') {
     $r = $st->fetch();
     if (!$r) json_out(['error' => 'not found'], 404);
     $c = vcard_to_contact(parse_vcard((string)$r['carddata']), (int)$r['id']);
+    // ownership check: this card must belong to the current user
+    $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
+    $os->execute([$c['uid']]);
+    if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
     $c['etag'] = (string)($r['etag'] ?? ''); // for optimistic-lock conflict detection on save
     $st = db()->prepare('SELECT * FROM contact_meta WHERE uid = ?');
     $st->execute([$c['uid']]);
@@ -179,6 +186,10 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         // keep legacy note column as a plain-text concatenation for compatibility
         $note = implode("\n", array_map(fn($b) => ($b['label'] ? $b['label'] . '：' : '') . $b['text'], $clean));
     }
+    // ownership check: only the owner may edit meta
+    $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
+    $os->execute([$uid]);
+    if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
     $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred, note, note_blocks) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE visibility=VALUES(visibility), starred=VALUES(starred), note=VALUES(note), note_blocks=IFNULL(VALUES(note_blocks), note_blocks)');
     $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
     mirror_update_meta($uid); // keep list mirror in sync immediately

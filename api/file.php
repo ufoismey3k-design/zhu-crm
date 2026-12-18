@@ -7,11 +7,17 @@ if (!is_dir(FILE_DIR)) @mkdir(FILE_DIR, 0775, true);
 
 $action = $_GET['action'] ?? '';
 $u = require_user();
+function owns_uid(string $uid, int $ownerId): bool {
+    $st = db()->prepare('SELECT 1 FROM contacts_index WHERE uid=? AND owner_id=?');
+    $st->execute([$uid, $ownerId]);
+    return (bool)$st->fetchColumn();
+}
 
 // GET list for a contact
 if ($action === 'list') {
     $uid = preg_replace('/[^a-zA-Z0-9\-]/', '', $_GET['uid'] ?? '');
     if (!$uid) json_out(['error' => 'bad uid'], 400);
+    if (!owns_uid($uid, (int)$u['id'])) json_out(['items' => []]);
     $st = db()->prepare('SELECT a.id, a.orig_name, a.mime, a.size, a.kind, a.note, a.created_at, u.displayname AS uploader
                          FROM attachments a LEFT JOIN users u ON u.id=a.uploaded_by
                          WHERE a.uid=? ORDER BY a.created_at DESC');
@@ -25,7 +31,7 @@ if ($action === 'download') {
     $st = db()->prepare('SELECT * FROM attachments WHERE id=?');
     $st->execute([$id]);
     $r = $st->fetch();
-    if (!$r) { http_response_code(404); exit; }
+    if (!$r || !owns_uid((string)$r['uid'], (int)$u['id'])) { http_response_code(404); exit; }
     $f = FILE_DIR . $r['stored_name'];
     if (!file_exists($f)) { http_response_code(404); exit; }
     $mime = $r['mime'] ?: 'application/octet-stream';
@@ -40,6 +46,7 @@ if ($action === 'download') {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $uid = preg_replace('/[^a-zA-Z0-9\-]/', '', $_POST['uid'] ?? '');
     if (!$uid || empty($_FILES['file'])) json_out(['error' => 'uid and file required'], 400);
+    if (!owns_uid($uid, (int)$u['id'])) json_out(['error' => 'not found'], 404);
     $f = $_FILES['file'];
     if ($f['error'] !== UPLOAD_ERR_OK) json_out(['error' => 'upload error ' . $f['error']], 400);
     if ($f['size'] > 20 * 1024 * 1024) json_out(['error' => '文件不能超过 20MB'], 400);
@@ -69,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'DELETE') {
     $st = db()->prepare('SELECT * FROM attachments WHERE id=?');
     $st->execute([$id]);
     $r = $st->fetch();
-    if (!$r) json_out(['ok' => true]);
+    if (!$r || !owns_uid((string)$r['uid'], (int)$u['id'])) json_out(['ok' => true]);
     @unlink(FILE_DIR . $r['stored_name']);
     db()->prepare('DELETE FROM attachments WHERE id=?')->execute([$id]);
     json_out(['ok' => true]);

@@ -4,6 +4,7 @@ USE zhu_crm;
 CREATE TABLE IF NOT EXISTS contacts_index (
   uid VARCHAR(64) NOT NULL PRIMARY KEY,
   card_id INT NOT NULL,
+  owner_id INT NOT NULL DEFAULT 1,
   name VARCHAR(255) NOT NULL DEFAULT '',
   name_initial CHAR(1) DEFAULT '',
   org VARCHAR(255) DEFAULT '',
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS contacts_index (
   card_mtime INT DEFAULT 0,
   synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_name (name),
+  INDEX idx_owner (owner_id),
   INDEX idx_org (org),
   INDEX idx_phone (first_phone),
   INDEX idx_vis (visibility),

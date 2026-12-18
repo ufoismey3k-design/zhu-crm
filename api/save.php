@@ -13,6 +13,7 @@ $st = db('baikal')->prepare('SELECT carddata, uri, addressbookid, etag FROM card
 $st->execute([$id]);
 $row = $st->fetch();
 if (!$row) json_out(['error' => 'contact not found'], 404);
+assert_card_owner($id, (int)$u['id']);
 
 // Optimistic lock: if the card changed since the editor loaded it (e.g. phone sync), refuse to silently overwrite.
 $expectedEtag = (string)($in['expected_etag'] ?? '');

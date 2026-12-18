@@ -256,7 +256,7 @@
         <div class="d-hero-actions">
           <button class="btn-sm" id="editBtn">${edit ? '✕ 取消编辑' : '✎ 编辑资料'}</button>
           ${!edit ? `<button class="btn-sm" id="expandBtn">⤢ 放大</button>` : ''}
-          <button class="btn-sm" id="avatarBtn">◈ 头像</button>
+          <label class="btn-sm upload-label">📷 照片<input type="file" id="photoInput" accept="image/*" hidden></label>
         </div>
       </div>`;
 
@@ -436,7 +436,11 @@
       $$('.rep-row .r-del, .rep-block .r-del').forEach(x => x.onclick = () => { x.closest('.rep-row, .rep-block').remove(); markDirty(); });
     }
     bindRowDeletes();
-    if ($('#avatarBtn')) $('#avatarBtn').onclick = () => openAvatarPicker(c);
+    $('#photoInput').onchange = e => {
+      const file = e.target.files[0]; if (!file) return;
+      e.target.value = '';
+      openPhotoCrop(file, c);
+    };
     $('#editForm').onsubmit = async (e) => { e.preventDefault(); await submitEdit(c); };
     // any field edit marks the drawer dirty
     $('#editForm').addEventListener('input', markDirty);
@@ -625,7 +629,11 @@
       const r = await del('data.php?action=interactions', { id: +a.dataset.id });
       if (r.ok) { toast('已删除'); openContact(c.id, true); }
     });
-    if ($('#avatarBtn')) $('#avatarBtn').onclick = () => openAvatarPicker(c);
+    $('#photoInput').onchange = e => {
+      const file = e.target.files[0]; if (!file) return;
+      e.target.value = '';
+      openPhotoCrop(file, c);
+    };
     if ($('#expandBtn')) $('#expandBtn').onclick = () => openBig(c);
     // attachments
     loadAttachments(c);
@@ -921,275 +929,67 @@
     render();
   }
 
-  // ---------- avatar picker: URL / paste / gallery / generator / upload ----------
-  const AVATAR_GEN_STYLES = [
-    { key: 'ink',    name: '墨韵',   bg1: '#1b1b26', bg2: '#0b0b10', fg: '#d4af37', font: '"STKaiti",KaiTi,serif' },
-    { key: 'gold',   name: '鎏金',   bg1: '#f3d97a', bg2: '#b8922e', fg: '#1a1505', font: '"STKaiti",KaiTi,serif' },
-    { key: 'jade',   name: '青玉',   bg1: '#1f4f45', bg2: '#0f2a25', fg: '#bfe8d8', font: '"STKaiti",KaiTi,serif' },
-    { key: 'crimson',name: '朱砂',   bg1: '#8f2f2a', bg2: '#4d1512', fg: '#ffe9c8', font: '"STKaiti",KaiTi,serif' },
-    { key: 'inkblue',name: '靛青',   bg1: '#2b3f66', bg2: '#141f36', fg: '#cfe0ff', font: '"STKaiti",KaiTi,serif' },
-    { key: 'plain',  name: '素白',   bg1: '#f2f0ea', bg2: '#d8d4c8', fg: '#2a2620', font: '"STKaiti",KaiTi,serif' },
-  ];
-  const AVATAR_GEN_GLYPHS = ['◈', '◉', '❖', '✦', '◆', '☯', '✿', '❀', '☀', '☾', '★', '♛'];
-
-  function avatarInitial(name) {
-    return (name || '?').trim().charAt(0) || '?';
-  }
-
-  // Draw a generated avatar onto a square canvas
-  function drawGeneratedAvatar(cv, name, styleKey, glyph) {
-    const S = 512;
-    cv.width = S; cv.height = S;
-    const ctx = cv.getContext('2d');
-    const st = AVATAR_GEN_STYLES.find(x => x.key === styleKey) || AVATAR_GEN_STYLES[0];
-    const g = ctx.createLinearGradient(0, 0, S, S);
-    g.addColorStop(0, st.bg1); g.addColorStop(1, st.bg2);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
-    // subtle ring
-    ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.44, 0, Math.PI * 2); ctx.stroke();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    if (glyph) {
-      ctx.fillStyle = st.fg;
-      ctx.font = `${Math.round(S * 0.52)}px "STKaiti",KaiTi,serif`;
-      ctx.fillText(glyph, S / 2, S * 0.5);
-      ctx.font = `${Math.round(S * 0.14)}px ${st.font}`;
-      ctx.fillText(avatarInitial(name), S / 2, S * 0.85);
-    } else {
-      ctx.fillStyle = st.fg;
-      ctx.font = `600 ${Math.round(S * 0.52)}px ${st.font}`;
-      ctx.fillText(avatarInitial(name), S / 2, S * 0.52);
-    }
-  }
-
-  // Show the crop stage for an already-loaded image element / dataURL; upload on confirm
-  function openCropStage(imgSrc, c) {
-    const SIZE = 320;
-    $('#modalBox').className = 'modal modal-crop';
-    $('#modalBox').innerHTML = `
-      <h3>◈ 设置头像</h3>
-      <p class="muted" style="margin-bottom:12px">拖动图片、用滑块缩放，选好头像范围</p>
-      <div class="crop-stage" id="cropStage">
-        <img id="cropImg" src="${imgSrc}" draggable="false">
-      </div>
-      <div class="crop-row"><span>缩放</span><input type="range" id="cropZoom" min="100" max="300" value="100"></div>
-      <div class="modal-actions">
-        <button class="btn-sm" id="cropCancel">返回</button>
-        <button class="btn-gold" id="cropOk" style="width:auto">确定并上传</button>
-      </div>`;
-    $('#modalMask').hidden = false;
-    const img = $('#cropImg');
-    const init = () => {
-      const stage = $('#cropStage'), ci = img, zoom = $('#cropZoom');
-      let scale = 1, ox = 0, oy = 0;
-      const base = Math.max(SIZE / img.naturalWidth, SIZE / img.naturalHeight);
-      const draw = () => {
-        const w = img.naturalWidth * base * scale, h = img.naturalHeight * base * scale;
-        ci.style.width = w + 'px'; ci.style.height = h + 'px';
-        const minX = SIZE - w, minY = SIZE - h;
-        ox = Math.min(0, Math.max(minX, ox)); oy = Math.min(0, Math.max(minY, oy));
-        ci.style.transform = `translate(${ox}px,${oy}px)`;
-      };
-      draw();
-      zoom.oninput = () => { scale = +zoom.value / 100; draw(); };
-      let drag = null;
-      ci.addEventListener('mousedown', e => { drag = { x: e.clientX - ox, y: e.clientY - oy }; e.preventDefault(); });
-      const onMove = e => { if (!drag) return; ox = e.clientX - drag.x; oy = e.clientY - drag.y; draw(); };
-      const onUp = () => { drag = null; };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-      const cleanup = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
-      $('#cropCancel').onclick = () => { cleanup(); openAvatarPicker(c); };
-      $('#cropOk').onclick = async () => {
-        cleanup();
-        const cv = document.createElement('canvas'); cv.width = SIZE; cv.height = SIZE;
-        const ctx = cv.getContext('2d');
-        const w = img.naturalWidth * base * scale, h = img.naturalHeight * base * scale;
-        ctx.drawImage(img, ox, oy, w, h);
-        cv.toBlob(async (blob) => {
-          if (!blob) { toast('裁剪失败'); return; }
-          await uploadAvatarBlob(blob, c);
-        }, 'image/jpeg', 0.9);
-      };
-    };
-    if (img.complete && img.naturalWidth) init(); else img.onload = init;
-  }
-
-  async function uploadAvatarBlob(blob, c) {
-    const fd = new FormData(); fd.append('uid', c.uid); fd.append('file', blob, 'avatar.jpg');
-    const r = await fetch('api/photo.php', { method: 'POST', credentials: 'same-origin', body: fd }).then(x => x.json()).catch(() => ({}));
-    if (r.ok) {
-      $('#modalMask').hidden = true; $('#modalBox').className = 'modal';
-      toast(r.note || '头像已更新');
-      currentContact.etag = r.etag || currentContact.etag;
-      afterPhoto();
-    } else toast(r.error || '上传失败');
-  }
-
-  // Load an image URL through the server (avoids CORS) then go to crop stage
-  async function loadAvatarFromUrl(url, c) {
-    const u = (url || '').trim();
-    if (!u) { toast('请先粘贴图片网址'); return; }
-    toast('正在抓取图片…');
-    const r = await api('photo.php?action=fetch', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: c.uid, url: u }),
-    }).catch(() => ({ ok: false, data: {} }));
-    if (r.ok && r.data.ok) {
-      $('#modalMask').hidden = true; $('#modalBox').className = 'modal';
-      toast('已从网址抓取头像');
-      currentContact.etag = r.data.etag || currentContact.etag;
-      afterPhoto();
-    } else {
-      toast(r.data.error || '网址抓取失败');
-    }
-  }
-
-  function openAvatarPicker(c) {
-    const name = c.name || '';
-    let genStyle = AVATAR_GEN_STYLES[0].key;
-    let genGlyph = '';
-    $('#modalBox').className = 'modal modal-avatar';
-    $('#modalBox').innerHTML = `
-      <h3>◈ 设置头像 · ${esc(name)}</h3>
-      <div class="av-tabs" id="avTabs">
-        <button class="av-tab active" data-t="upload">上传</button>
-        <button class="av-tab" data-t="url">网址</button>
-        <button class="av-tab" data-t="paste">粘贴图片</button>
-        <button class="av-tab" data-t="gen">生成</button>
-      </div>
-
-      <div class="av-pane" data-p="upload">
-        <p class="muted" style="margin-bottom:12px">从手机或电脑选一张图，拖到合适位置即可</p>
-        <label class="btn-sm upload-label av-upload-btn">＋ 选择本地图片<input type="file" id="avFile" accept="image/*" hidden></label>
-        <div class="av-hint">也支持直接把图片拖进这个框</div>
-      </div>
-
-      <div class="av-pane" data-p="url" hidden>
-        <p class="muted" style="margin-bottom:10px">粘贴一张图片的网址（http/https），服务器会抓取并压缩</p>
-        <div class="av-url-row">
-          <input id="avUrl" placeholder="https://example.com/photo.jpg">
-          <button class="btn-gold" id="avUrlGo" style="width:auto;padding:10px 16px">抓取</button>
-        </div>
-        <div class="av-hint">适合用微信/QQ 头像、网上的照片链接</div>
-      </div>
-
-      <div class="av-pane" data-p="paste" hidden>
-        <p class="muted" style="margin-bottom:10px">在别处复制一张图片（右键 → 复制图片），然后按 <b>Ctrl+V</b> 粘贴到这里</p>
-        <div class="av-paste-zone" id="avPasteZone" tabindex="0">点这里后按 Ctrl+V 粘贴图片</div>
-        <div class="av-hint" id="avPasteHint">也可以粘贴图片地址，会自动识别</div>
-      </div>
-
-      <div class="av-pane" data-p="gen" hidden>
-        <p class="muted" style="margin-bottom:10px">用姓名首字自动生成头像，选个配色</p>
-        <div class="av-gen-wrap">
-          <canvas id="avGenCanvas" class="av-gen-canvas" width="160" height="160"></canvas>
-          <div class="av-gen-controls">
-            <div class="av-gen-row" id="avGenStyles">${AVATAR_GEN_STYLES.map(s => `<button class="av-style" data-s="${s.key}">${s.name}</button>`).join('')}</div>
-            <div class="av-gen-row" id="avGenGlyphs">${AVATAR_GEN_GLYPHS.map(g => `<button class="av-glyph" data-g="${g}">${g}</button>`).join('')}</div>
+  // ---------- photo crop (canvas, square avatar) ----------
+  function openPhotoCrop(file, c) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const SIZE = 320;
+        $('#modalBox').className = 'modal modal-crop';
+        $('#modalBox').innerHTML = `
+          <h3>◈ 设置头像</h3>
+          <p class="muted" style="margin-bottom:12px">拖动图片、用滑块缩放，选好圆形/方形头像的范围</p>
+          <div class="crop-stage" id="cropStage">
+            <img id="cropImg" src="${img.src}" draggable="false">
           </div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn-gold" id="avGenUse" style="width:auto">用这个生成头像</button>
-        </div>
-      </div>
-
-      <div class="modal-actions av-foot">
-        <button class="btn-sm" id="avCancel">取消</button>
-      </div>`;
-    $('#modalMask').hidden = false;
-
-    const tabs = $$('#avTabs .av-tab');
-    const panes = $$('#modalBox .av-pane');
-    const showPane = (t) => {
-      tabs.forEach(x => x.classList.toggle('active', x.dataset.t === t));
-      panes.forEach(x => x.hidden = x.dataset.p !== t);
+          <div class="crop-row"><span>缩放</span><input type="range" id="cropZoom" min="100" max="300" value="100"></div>
+          <div class="modal-actions">
+            <button class="btn-sm" id="cropCancel">取消</button>
+            <button class="btn-gold" id="cropOk" style="width:auto">确定并上传</button>
+          </div>`;
+        $('#modalMask').hidden = false;
+        const stage = $('#cropStage'), ci = $('#cropImg'), zoom = $('#cropZoom');
+        let scale = 1, ox = 0, oy = 0;
+        // base scale so the image covers the square
+        const base = Math.max(SIZE / img.width, SIZE / img.height);
+        const draw = () => {
+          const w = img.width * base * scale, h = img.height * base * scale;
+          ci.style.width = w + 'px'; ci.style.height = h + 'px';
+          const minX = SIZE - w, minY = SIZE - h;
+          ox = Math.min(0, Math.max(minX, ox)); oy = Math.min(0, Math.max(minY, oy));
+          ci.style.transform = `translate(${ox}px,${oy}px)`;
+        };
+        draw();
+        zoom.oninput = () => { scale = +zoom.value / 100; draw(); };
+        let drag = null;
+        ci.addEventListener('mousedown', e => { drag = { x: e.clientX - ox, y: e.clientY - oy }; e.preventDefault(); });
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        function onMove(e) { if (!drag) return; ox = e.clientX - drag.x; oy = e.clientY - drag.y; draw(); }
+        function onUp() { drag = null; }
+        const cleanup = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+        $('#cropCancel').onclick = () => { cleanup(); $('#modalMask').hidden = true; $('#modalBox').className = 'modal'; };
+        $('#cropOk').onclick = async () => {
+          cleanup();
+          const cv = document.createElement('canvas'); cv.width = SIZE; cv.height = SIZE;
+          const ctx = cv.getContext('2d');
+          const w = img.width * base * scale, h = img.height * base * scale;
+          ctx.drawImage(img, ox, oy, w, h);
+          cv.toBlob(async (blob) => {
+            if (!blob) { toast('裁剪失败'); return; }
+            $('#modalMask').hidden = true; $('#modalBox').className = 'modal';
+            const fd = new FormData(); fd.append('uid', c.uid); fd.append('file', blob, 'avatar.jpg');
+            const r = await fetch('api/photo.php', { method: 'POST', credentials: 'same-origin', body: fd }).then(x => x.json()).catch(() => ({}));
+            if (r.ok) { toast(r.note || '头像已更新'); currentContact.etag = r.etag || currentContact.etag; afterPhoto(); }
+            else toast(r.error || '上传失败');
+          }, 'image/jpeg', 0.9);
+        };
+      };
+      img.onerror = () => toast('图片读取失败');
     };
-    tabs.forEach(t => t.onclick = () => showPane(t.dataset.t));
-    $('#avCancel').onclick = () => { $('#modalMask').hidden = true; $('#modalBox').className = 'modal'; };
-
-    // --- upload tab ---
-    const avFile = $('#avFile');
-    avFile.onchange = () => {
-      const file = avFile.files[0]; if (!file) return;
-      avFile.value = '';
-      const reader = new FileReader();
-      reader.onload = () => openCropStage(reader.result, c);
-      reader.onerror = () => toast('图片读取失败');
-      reader.readAsDataURL(file);
-    };
-    const uploadPane = panes.find(x => x.dataset.p === 'upload');
-    uploadPane.ondragover = (e) => { e.preventDefault(); uploadPane.classList.add('drag'); };
-    uploadPane.ondragleave = () => uploadPane.classList.remove('drag');
-    uploadPane.ondrop = (e) => {
-      e.preventDefault(); uploadPane.classList.remove('drag');
-      const file = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith('image/'));
-      if (!file) { toast('请拖入图片文件'); return; }
-      const reader = new FileReader();
-      reader.onload = () => openCropStage(reader.result, c);
-      reader.readAsDataURL(file);
-    };
-
-    // --- URL tab ---
-    $('#avUrlGo').onclick = () => loadAvatarFromUrl($('#avUrl').value, c);
-    $('#avUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); loadAvatarFromUrl($('#avUrl').value, c); } };
-
-    // --- paste tab ---
-    const zone = $('#avPasteZone');
-    const handlePaste = (ev) => {
-      const items = [...(ev.clipboardData?.items || [])];
-      const imgItem = items.find(it => it.type.startsWith('image/'));
-      if (imgItem) {
-        ev.preventDefault();
-        const file = imgItem.getAsFile();
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => openCropStage(reader.result, c);
-        reader.readAsDataURL(file);
-        return;
-      }
-      const text = ev.clipboardData?.getData('text') || '';
-      if (/^https?:\/\//i.test(text.trim())) {
-        ev.preventDefault();
-        showPane('url');
-        $('#avUrl').value = text.trim();
-        loadAvatarFromUrl(text.trim(), c);
-      }
-    };
-    zone.onpaste = handlePaste;
-    zone.onclick = () => zone.focus();
-    // allow paste anywhere while this modal is open
-    const onDocPaste = (ev) => { if (!$('#modalMask').hidden && document.activeElement !== $('#avUrl')) handlePaste(ev); };
-    document.addEventListener('paste', onDocPaste);
-    // cleanup when modal closes (next tick after cancel)
-    const obs = new MutationObserver(() => {
-      if ($('#modalMask').hidden) { document.removeEventListener('paste', onDocPaste); obs.disconnect(); }
-    });
-    obs.observe($('#modalMask'), { attributes: true, attributeFilter: ['hidden'] });
-
-    // --- generator tab ---
-    const cv = $('#avGenCanvas');
-    const renderGen = () => drawGeneratedAvatar(cv, name, genStyle, genGlyph);
-    renderGen();
-    $$('#avGenStyles .av-style').forEach(b => b.onclick = () => {
-      genStyle = b.dataset.s;
-      $$('#avGenStyles .av-style').forEach(x => x.classList.toggle('active', x === b));
-      renderGen();
-    });
-    $$('#avGenGlyphs .av-glyph').forEach(b => b.onclick = () => {
-      genGlyph = (genGlyph === b.dataset.g) ? '' : b.dataset.g;
-      $$('#avGenGlyphs .av-glyph').forEach(x => x.classList.toggle('active', x.dataset.g === genGlyph));
-      renderGen();
-    });
-    $$('#avGenStyles .av-style')[0].classList.add('active');
-    $('#avGenUse').onclick = () => {
-      cv.toBlob(async (blob) => {
-        if (!blob) { toast('生成失败'); return; }
-        await uploadAvatarBlob(blob, c);
-      }, 'image/jpeg', 0.92);
-    };
+    reader.readAsDataURL(file);
   }
-
   function afterPhoto() {
     const big = $('#modalBox')?.classList.contains('modal-edit');
     openContact(currentContact.id, true);
@@ -1207,6 +1007,15 @@
       <label class="field"><span>默认查看范围</span><select id="setScope"><option value="all" ${prefs.scope==='all'?'selected':''}>全部</option><option value="shared" ${prefs.scope==='shared'?'selected':''}>公客</option><option value="mine" ${prefs.scope==='mine'?'selected':''}>私客</option><option value="starred" ${prefs.scope==='starred'?'selected':''}>星标</option></select></label>
       <label class="field"><span>列表密度</span><select id="setDensity"><option value="comfy" ${prefs.density==='comfy'?'selected':''}>舒适</option><option value="dense" ${prefs.density==='dense'?'selected':''}>紧凑（一屏看更多）</option></select></label>
       <label class="field"><span>头像形状</span><select id="setAvatar"><option value="round" ${prefs.avatar==='round'?'selected':''}>圆形</option><option value="square" ${prefs.avatar==='square'?'selected':''}>圆角方形</option></select></label>
+      <div class="set-divider"></div>
+      <h4 style="margin:0 0 10px;font-size:13px;color:var(--gold2)">修改密码</h4>
+      <p class="muted" style="font-size:11px;margin-bottom:10px">修改后网页登录和手机 DAVx5 同步密码会一并更新</p>
+      <label class="field"><span>原密码</span><input type="password" id="pwdOld" placeholder="当前密码" autocomplete="current-password"></label>
+      <div class="ev-row">
+        <label class="field"><span>新密码</span><input type="password" id="pwdNew" placeholder="至少 6 位" autocomplete="new-password"></label>
+        <label class="field"><span>确认新密码</span><input type="password" id="pwdNew2" placeholder="再输一次" autocomplete="new-password"></label>
+      </div>
+      <button class="btn-sm" id="pwdChange" style="margin-top:6px">修改密码</button>
       <div class="set-divider"></div>
       <label class="field"><span>导入联系人</span><label class="btn-sm upload-label">选择 .vcf 文件<input type="file" id="setImport" accept=".vcf,text/vcard" hidden></label></label>
       <p class="muted" style="font-size:11px">导入前会先预览、标出可能重复的人，由你决定哪些导入</p>
@@ -1227,6 +1036,18 @@
     };
     ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar'].forEach(s => $(s).onchange = apply);
     $('#setDone').onclick = () => { $('#modalMask').hidden = true; };
+    // change password: verify old, update CRM hash + Baikal DAV digest together
+    $('#pwdChange').onclick = async () => {
+      const oldPwd = $('#pwdOld').value, newPwd = $('#pwdNew').value, newPwd2 = $('#pwdNew2').value;
+      if (!oldPwd || !newPwd) { toast('请填写原密码和新密码'); return; }
+      if (newPwd.length < 6) { toast('新密码至少 6 位'); return; }
+      if (newPwd !== newPwd2) { toast('两次新密码不一致'); return; }
+      const r = await post('auth.php?action=password', { old_password: oldPwd, new_password: newPwd });
+      if (r.ok && r.data.ok) {
+        $('#pwdOld').value = ''; $('#pwdNew').value = ''; $('#pwdNew2').value = '';
+        toast('密码已修改，网页和手机同步密码均已更新');
+      } else toast((r.data && r.data.error) || '修改失败');
+    };
     if ($('#setImport')) $('#setImport').onchange = async (e) => {
       const file = e.target.files[0]; e.target.value = '';
       if (!file) return;
@@ -1283,16 +1104,15 @@
     const p = {}; r.split(';').forEach(kv => { const [k, v] = kv.split('='); if (v) p[k] = v; });
     const base = { DAILY: '每天', WEEKLY: '每周', MONTHLY: '每月' }[p.FREQ] || p.FREQ;
     const iv = p.INTERVAL && +p.INTERVAL > 1 ? `每 ${p.INTERVAL} ${p.FREQ === 'DAILY' ? '天' : p.FREQ === 'WEEKLY' ? '周' : '个月'}` : base;
-    let s = iv;
+    let s2 = iv;
     if (p.FREQ === 'WEEKLY' && p.BYDAY) {
       const m = { SU: '日', MO: '一', TU: '二', WE: '三', TH: '四', FR: '五', SA: '六' };
-      s += '（周' + p.BYDAY.split(',').map(x => m[x] || x).join('、') + '）';
+      s2 += '（周' + p.BYDAY.split(',').map(x => m[x] || x).join('、') + '）';
     }
-    if (p.COUNT) s += `，共 ${p.COUNT} 次`;
-    if (p.UNTIL) s += `，至 ${p.UNTIL.slice(0, 4)}-${p.UNTIL.slice(4, 6)}-${p.UNTIL.slice(6, 8)}`;
-    return s;
+    if (p.COUNT) s2 += `，共 ${p.COUNT} 次`;
+    if (p.UNTIL) s2 += `，至 ${p.UNTIL.slice(0, 4)}-${p.UNTIL.slice(4, 6)}-${p.UNTIL.slice(6, 8)}`;
+    return s2;
   }
-  /** Build an RRULE from the editor's simple controls. */
   function buildRrule(freq, interval, endMode, untilDate, count, startDate) {
     if (!freq) return '';
     let r = 'FREQ=' + freq;
@@ -1331,9 +1151,8 @@
       const date = ymd(calYear, calMonth, d);
       const evs = calEvents.filter(e => evDate(e) === date);
       const cls = [date === today ? 'today' : '', date === calSelected ? 'selected' : ''].filter(Boolean).join(' ');
-      const chips = evs.slice(0, 2).map(e => `<div class="cal-chip${e.rrule ? ' rec' : ''}" title="${esc(e.title)}">${e.all_day ? '' : `<i>${(e._start || e.starts_at).slice(11, 16)}</i> `}${esc(e.title)}</div>`).join('');
-      const marks = `<span class="cal-marks">${evs.slice(0, 3).map(() => '<span class="cal-mark"></span>').join('')}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</span>`;
-      cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${marks}<div class="cal-chips">${chips}</div></div>`);
+      const marks = evs.slice(0, 3).map(e => `<span class="cal-mark${e.rrule ? ' rec' : ''}" title="${esc(e.title)}${e.rrule ? '（重复）' : ''}"></span>`).join('');
+      cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${marks}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</div>`);
     }
     const total = firstDow + days;
     const fill = (7 - total % 7) % 7;
@@ -1352,7 +1171,6 @@
       return `<div class="cal-event" data-id="${e.id}">
         <div class="ce-top"><b>${esc(e.title)}</b><span class="ce-time">${time}</span></div>
         ${e.rrule ? `<div class="ce-recur">🔁 ${esc(rruleLabel(e.rrule))}</div>` : ''}
-        ${e.description ? `<div class="ce-desc">${esc(e.description)}</div>` : ''}
         ${e.location ? `<div class="ce-meta">⌖ ${esc(e.location)}</div>` : ''}
         ${names.length ? `<div class="ce-names">👤 ${names.map(esc).join('、')}</div>` : ''}
         <div class="ce-actions"><a href="#" class="ce-edit">编辑</a><a href="#" class="ce-del" style="color:var(--red)">删除</a></div>
@@ -1376,7 +1194,7 @@
     if ($('#addEventBtn')) $('#addEventBtn').onclick = () => eventModal(null);
   }
 
-  // event editor modal — with contact picker + auto follow-up toggle
+  // event editor modal — templates + smart defaults + all-day + grouped + delete
   async function eventModal(ev) {
     const isEdit = !!ev;
     const title = isEdit ? '编辑日程' : '新建日程';
@@ -1385,43 +1203,76 @@
     const uids = isEdit ? (ev.contact_uids || '').split(',').filter(Boolean) : [];
     const nameList = uids.map(u => ({ uid: u, name: calNames[u] || u.slice(0, 8) }));
     let evStartTime = start.slice(11, 16), evEndTime = end.slice(11, 16);
+    let evAllDay = isEdit ? !!ev.all_day : false;
+
+    // minutes between two HH:MM on the same day (end before start => wraps to next day)
+    const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+    const toHM = n => { n = ((n % 1440) + 1440) % 1440; return `${String(Math.floor(n/60)).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`; };
+    const durText = () => {
+      const d = (toMin(evEndTime) - toMin(evStartTime) + 1440) % 1440 || 1440;
+      return d >= 60 ? (d % 60 === 0 ? `持续 ${d/60} 小时` : `持续 ${Math.floor(d/60)} 小时 ${d%60} 分`) : `持续 ${d} 分钟`;
+    };
+    const remindOpts = [[0,'不提醒'],[5,'5分钟'],[15,'15分钟'],[30,'30分钟'],[60,'1小时'],[1440,'1天']];
+    const remindHTML = sel => remindOpts.map(([v,l]) => `<option value="${v}" ${sel==v?'selected':''}>${l}</option>`).join('');
+    const defaultTpls = [
+      { label:'会面 1h',   dur:60,  remind:15 },
+      { label:'电话 15min',dur:15,  remind:5 },
+      { label:'提醒 5min', dur:0,   remind:5 },
+      { label:'全天',      dur:0,   remind:1440, allDay:true },
+    ];
+    let customTpls = [];
+    try { customTpls = JSON.parse(localStorage.getItem('crm_event_tpls') || '[]'); } catch(e) {}
+    const allTpls = defaultTpls.concat(customTpls);
+
     $('#modalBox').className = 'modal';
     $('#modalBox').innerHTML = `
       <h3>${title}</h3>
-      <label class="field"><span>标题</span><input id="evTitle" value="${esc(ev?.title || '')}" placeholder="如：约张沣周末逛街"></label>
-      <div class="ev-row">
-        <div class="field"><span>开始</span><div class="dt-combo"><input type="date" id="evStartDate" value="${start.slice(0,10)}"><button type="button" class="time-btn" id="evStartBtn">🕐 <b id="evStartVal">${evStartTime}</b></button></div></div>
-        <div class="field"><span>结束</span><div class="dt-combo"><input type="date" id="evEndDate" value="${end.slice(0,10)}"><button type="button" class="time-btn" id="evEndBtn">🕐 <b id="evEndVal">${evEndTime}</b></button></div></div>
+      <div class="ev-sec"><div class="ev-sec-title">基本</div>
+        <div class="ev-tpl" id="evTpls">${allTpls.map((t,i)=>`<button type="button" data-i="${i}">${esc(t.label)}</button>`).join('')}</div>
+        <label class="field"><span>标题</span><input id="evTitle" value="${esc(ev?.title || '')}" placeholder="如：周末聚会"></label>
+        <label class="ev-check" style="margin-top:10px"><input type="checkbox" id="evAllDay" ${evAllDay?'checked':''}> 全天事件</label>
+        <div class="ev-row ${evAllDay?'all-day':''}" id="evTimeRow">
+          <div class="field"><span>开始</span><div class="dt-combo"><input type="date" id="evStartDate" value="${start.slice(0,10)}"><button type="button" class="time-btn" id="evStartBtn">🕐 <b id="evStartVal">${evStartTime}</b></button></div></div>
+          <div class="field"><span>结束</span><div class="dt-combo"><input type="date" id="evEndDate" value="${end.slice(0,10)}"><button type="button" class="time-btn" id="evEndBtn">🕐 <b id="evEndVal">${evEndTime}</b></button></div></div>
+        </div>
+        <div class="ev-dur" id="evDur">${durText()}</div>
+        <div class="ev-row ev-recur-row" style="margin-top:10px">
+          <div class="field"><span>重复</span><div class="ev-recur">
+            <select id="evRfreq">${RR_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+            <span id="evRintWrap" hidden>每 <input type="number" id="evRint" min="1" max="99" value="1"> <span id="evRintUnit">周</span></span>
+          </div></div>
+          <div class="field" id="evRendWrap" hidden><span>结束于</span><select id="evRend"><option value="never">一直重复</option><option value="count">重复次数</option><option value="until">截止日期</option></select></div>
+        </div>
+        <div class="ev-row" id="evRend2" hidden>
+          <label class="field" id="evRcountWrap" hidden><span>重复次数</span><input type="number" id="evRcount" min="1" max="365" value="10"></label>
+          <label class="field" id="evRuntilWrap" hidden><span>截止日期</span><input type="date" id="evRuntil"></label>
+        </div>
       </div>
-      <div class="ev-row ev-recur-row">
-        <div class="field"><span>重复</span><div class="ev-recur">
-          <select id="evRfreq">${RR_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-          <span id="evRintWrap" hidden>每 <input type="number" id="evRint" min="1" max="99" value="1"> <span id="evRintUnit">周</span></span>
-        </div></div>
-        <div class="field" id="evRendWrap" hidden><span>结束于</span><select id="evRend"><option value="never">一直重复</option><option value="count">重复次数</option><option value="until">截止日期</option></select></div>
+      <div class="ev-sec"><div class="ev-sec-title">参与</div>
+        <label class="field"><span>关联联系人</span><input id="evWho" placeholder="输入姓名自动匹配" autocomplete="off"></label>
+        <div id="evChips" class="ev-chips"></div>
+        ${!isEdit ? '<label class="ev-check"><input type="checkbox" id="evFollow" checked> 自动给每位关联联系人挂一条跟进记录</label>' : ''}
       </div>
-      <div class="ev-row" id="evRend2" hidden>
-        <label class="field" id="evRcountWrap" hidden><span>重复次数</span><input type="number" id="evRcount" min="1" max="365" value="10"></label>
-        <label class="field" id="evRuntilWrap" hidden><span>截止日期</span><input type="date" id="evRuntil"></label>
+      <div class="ev-sec"><div class="ev-sec-title">补充</div>
+        <label class="field"><span>地点</span><input id="evLoc" value="${esc(ev?.location || '')}" placeholder="可选"></label>
+        <label class="field"><span>提前提醒</span><select id="evRemind">${remindHTML(ev?.reminder_min ?? 15)}</select></label>
+        <label class="field"><span>说明</span><textarea id="evDesc" rows="2" placeholder="可选">${esc(ev?.description || '')}</textarea></label>
       </div>
-      <label class="field"><span>地点</span><input id="evLoc" value="${esc(ev?.location || '')}" placeholder="可选"></label>
-      <label class="field"><span>说明</span><textarea id="evDesc" rows="2" placeholder="可选">${esc(ev?.description || '')}</textarea></label>
-      <label class="field"><span>提前提醒</span><select id="evRemind">
-        ${[[0,'不提醒'],[5,'5分钟'],[15,'15分钟'],[30,'30分钟'],[60,'1小时'],[1440,'1天']].map(([v,l]) => `<option value="${v}" ${(ev?.reminder_min ?? 15)==v?'selected':''}>${l}</option>`).join('')}
-      </select></label>
-      <label class="field"><span>关联联系人</span><input id="evWho" placeholder="输入姓名自动匹配" autocomplete="off"></label>
-      <div id="evChips" class="ev-chips"></div>
-      ${!isEdit ? '<label class="ev-check"><input type="checkbox" id="evFollow" checked> 自动给每位关联联系人挂一条跟进记录</label>' : ''}
-      <div class="modal-actions"><button class="btn-sm" id="evCancel">取消</button><button class="btn-gold" id="evSave" style="width:auto">保存</button></div>`;
+      <div class="modal-actions ${isEdit?'with-del':''}">
+        ${isEdit ? '<button class="btn-sm ev-del" id="evDel">删除日程</button>' : '<span></span>'}
+        <div><button class="btn-sm" id="evCancel">取消</button><button class="btn-gold" id="evSave" style="width:auto">保存</button></div>
+      </div>`;
     $('#modalMask').hidden = false;
-    $('#evStartBtn').onclick = () => openTimePicker(evStartTime, (hh, mm) => {
-      evStartTime = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`; $('#evStartVal').textContent = evStartTime;
-    });
-    $('#evEndBtn').onclick = () => openTimePicker(evEndTime, (hh, mm) => {
-      evEndTime = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`; $('#evEndVal').textContent = evEndTime;
-    });
 
-    // ---- recurrence controls ----
+    const refreshDur = () => { $('#evDur').textContent = evAllDay ? '全天事件' : durText(); };
+    const setAllDay = on => {
+      evAllDay = on;
+      $('#evAllDay').checked = on;
+      $('#evTimeRow').classList.toggle('all-day', on);
+      refreshDur();
+    };
+    $('#evAllDay').onchange = e => setAllDay(e.target.checked);
+    // recurring controls
     const rf = $('#evRfreq'), rInt = $('#evRint'), rEnd = $('#evRend');
     (() => {
       const p = {}; (ev?.rrule || '').split(';').forEach(kv => { const [k, v] = kv.split('='); if (v) p[k] = v; });
@@ -1437,6 +1288,26 @@
       $('#evRcountWrap').hidden = rEnd.value !== 'count'; $('#evRuntilWrap').hidden = rEnd.value !== 'until';
     };
     rf.onchange = syncRecur; rEnd.onchange = syncRecur; syncRecur();
+    $('#evStartBtn').onclick = () => openTimePicker(evStartTime, (hh, mm) => {
+      const oldDur = (toMin(evEndTime) - toMin(evStartTime) + 1440) % 1440 || 1440;
+      evStartTime = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
+      evEndTime = toHM(toMin(evStartTime) + oldDur); // end auto-shifts, keeping duration
+      $('#evStartVal').textContent = evStartTime; $('#evEndVal').textContent = evEndTime;
+      refreshDur();
+    });
+    $('#evEndBtn').onclick = () => openTimePicker(evEndTime, (hh, mm) => {
+      evEndTime = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
+      $('#evEndVal').textContent = evEndTime; refreshDur();
+    });
+    // quick templates
+    $$('#evTpls button').forEach(b => b.onclick = () => {
+      const t = allTpls[+b.dataset.i];
+      if (t.allDay) { setAllDay(true); }
+      else { setAllDay(false); evEndTime = toHM(toMin(evStartTime) + (t.dur || 60)); $('#evEndVal').textContent = evEndTime; }
+      $('#evRemind').value = t.remind ?? 15;
+      refreshDur();
+      if (t.label && isEdit === false && !$('#evTitle').value.trim()) $('#evTitle').focus();
+    });
 
     let picked = nameList;
     const drawChips = () => {
@@ -1465,16 +1336,23 @@
     });
 
     $('#evCancel').onclick = () => { $('#modalMask').hidden = true; $('#modalBox').className = 'modal'; };
+    if (isEdit) $('#evDel').onclick = async () => {
+      if (!confirm('确定删除这个日程？')) return;
+      const r = await del('events.php', { id: ev.id });
+      if (r.ok) { $('#modalMask').hidden = true; $('#modalBox').className = 'modal'; toast('已删除'); loadCalendar(); }
+      else toast('删除失败');
+    };
     $('#evSave').onclick = async () => {
       const t2 = $('#evTitle').value.trim();
       if (!t2) { toast('请填标题'); return; }
       const payload = {
-        title: t2, starts_at: $('#evStartDate').value + ' ' + evStartTime + ':00',
-        ends_at: $('#evEndDate').value + ' ' + evEndTime + ':00',
+        title: t2, starts_at: $('#evStartDate').value + ' ' + (evAllDay ? '00:00' : evStartTime) + ':00',
+        ends_at: $('#evEndDate').value + ' ' + (evAllDay ? '23:59' : evEndTime) + ':00',
+        all_day: evAllDay ? 1 : 0,
+        rrule: buildRrule(rf.value.replace('FREQ=', ''), rInt.value, rEnd.value, $('#evRuntil').value, $('#evRcount').value, $('#evStartDate').value),
         location: $('#evLoc').value.trim(), description: $('#evDesc').value.trim(),
         reminder_min: +$('#evRemind').value, contact_uids: picked.map(p => p.uid),
         followup: $('#evFollow') ? $('#evFollow').checked : false,
-        rrule: buildRrule($('#evRfreq').value.replace('FREQ=', ''), $('#evRint').value, $('#evRend').value, $('#evRuntil').value, $('#evRcount').value, $('#evStartDate').value),
       };
       if (isEdit) { payload.id = ev.id; payload.uid = ev.uid; }
       const r = await post('events.php?action=' + (isEdit ? 'update' : 'create'), payload);

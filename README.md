@@ -136,6 +136,15 @@ zhu-crm/
 
 本仓库只保留可运行的代码，不含个人数据与私人笔记。部署与使用说明以本 README 为准。
 
+## 多用户 / 安全 / 界面增强（近期）
+
+- **多用户数据隔离**：每个用户独立 Baikal 地址簿/日历（`principals/<用户名>`），CRM 镜像表 `contacts_index`/`events_index` 带 `owner_id`，所有 API 按当前登录用户过滤。config.php 的 `user_ab_id()`/`user_cal_id()` 会为新用户自动建容器。
+- **改密码**：设置齿轮里改密码，`auth.php?action=password` 验证原密码后同时更新 CRM 的 bcrypt 密码和 Baikal 的 Digest hash（`md5(user:BaikalDAV:密码)`），网页和手机 DAVx5 密码一起变。改 Baikal `auth_realm` 时需同步改 auth.php 里的 `$realm`。
+- **新建日程界面**：快捷模板 chips（会面1h/电话15min/提醒5min/全天）、改开始时间结束自动顺延、全天开关、视觉分组（基本/参与/补充）、编辑态删除按钮。
+- **重复日程（RRULE）**：见上文「日历与日程」，`events.php` 与 `rebuild_events.php` 均带 rrule 字段降级处理（无字段时自动跳过）。
+
+> 新部署注意：schema.sql / schema_index.sql 已含 `owner_id` 与 `rrule` 字段；若从旧库升级，需手动 ALTER 补列（见「已知坑」）。
+
 ## 状态
 
 - ✅ 联系人、关系图谱、互动动态、共同资产、附件、日历日程（含重复日程）已全部上线

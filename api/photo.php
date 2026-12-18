@@ -43,6 +43,11 @@ function photo_from_card(string $raw): ?array {
 
 /** Find a Baikal card by vCard UID — resolve card_id via the mirror table, then fetch exactly one row. */
 function card_by_uid(string $uid): ?array {
+    // ownership: current user must own this contact
+    $me = current_user();
+    $os = db()->prepare('SELECT card_id FROM contacts_index WHERE uid=? AND owner_id=?');
+    $os->execute([$uid, $me ? (int)$me['id'] : -1]);
+    if (!$os->fetchColumn()) return null;
     $st = db()->prepare('SELECT card_id FROM contacts_index WHERE uid=?');
     $st->execute([$uid]);
     $cid = $st->fetchColumn();

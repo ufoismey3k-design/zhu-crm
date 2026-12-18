@@ -1,5 +1,35 @@
-# secrets & runtime
+# 真实凭据与本地配置 —— 绝不入库
+api/config.local.php
+*.local.php
 .env
-*.log
-# local
+.env.*
+
+# 联系人数据 / 个人资料 / 附件
+*.vcf
+*.csv
+contacts/
+files/
+data/uploads/
+
+# 截图与图片素材（可能含个人信息）
+*.png
+*.jpg
+*.jpeg
+*.webp
+.crm-edit-form.png
+
+# 备份与临时文件
+*.bak
+*.orig
+*~
+*.zip
+*.sql.bak
+
+# 编辑器 / 系统
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db
+node_modules/
+
+# 注意：schema.sql / schema_index.sql 只有表结构、无数据，允许入库。

@@ -86,7 +86,6 @@ function parse_event(array $lines, array $nameToUid): array {
         switch ($key) {
             case 'UID':     $e['uid'] = $val; break;
             case 'SUMMARY': $e['title'] = ical_unescape($val); break;
-            case 'RRULE':   $e['rrule'] = strtoupper(trim($val)); break;
             case 'LOCATION':$e['location'] = ical_unescape($val); break;
             case 'DESCRIPTION': $e['description'] = ical_unescape($val); break;
             case 'DTSTART':
@@ -97,6 +96,7 @@ function parse_event(array $lines, array $nameToUid): array {
                 $dt = ical_dt($params, $val);
                 if ($dt) $e['ends_at'] = $dt;
                 break;
+            case 'RRULE':   $e['rrule'] = strtoupper(trim($val)); break;
             case 'X-ZHU-CONTACTS':
                 foreach (explode(',', $val) as $u) if (trim($u) !== '') $e['contact_uids'][trim($u)] = trim($u);
                 break;
@@ -135,7 +135,17 @@ foreach ($crm->query('SELECT uid, name FROM contacts_index') as $r) {
 $existing = [];
 foreach ($crm->query('SELECT id, uid, etag FROM events_index') as $r) $existing[$r['uid']] = $r;
 
-$objects = $bak->query('SELECT id, uri, calendardata, etag FROM calendarobjects WHERE componenttype="VEVENT" OR componenttype IS NULL')->fetchAll();
+// Map Baikal calendar id -> CRM user id (via calendarinstances.principaluri)
+$calOwner = [];
+foreach ($bak->query('SELECT calendarid, principaluri FROM calendarinstances') as $ci) {
+    $uname = basename((string)$ci['principaluri']);
+    $st = $crm->prepare('SELECT id FROM users WHERE username=?');
+    $st->execute([$uname]);
+    $ownerUid = $st->fetchColumn();
+    if ($ownerUid) $calOwner[(int)$ci['calendarid']] = (int)$ownerUid;
+}
+
+$objects = $bak->query('SELECT id, calendarid, uri, calendardata, etag FROM calendarobjects WHERE componenttype="VEVENT" OR componenttype IS NULL')->fetchAll();
 $seen = [];
 
 $bakUidByObj = [];
@@ -157,31 +167,32 @@ foreach ($objects as $row) {
         if (!$full && isset($existing[$e['uid']]) && $existing[$e['uid']]['etag'] === $etag) continue; // unchanged
 
         $cols = [
-            'obj_id' => (int)$row['id'], 'uid' => $e['uid'], 'title' => mb_substr($e['title'], 0, 200),
+            'obj_id' => (int)$row['id'], 'owner_id' => $calOwner[(int)$row['calendarid']] ?? 1,
+            'uid' => $e['uid'], 'title' => mb_substr($e['title'], 0, 200),
             'starts_at' => $e['starts_at'], 'ends_at' => $e['ends_at'], 'all_day' => $e['all_day'],
             'location' => mb_substr($e['location'], 0, 200), 'description' => $e['description'],
             'reminder_min' => (int)$e['reminder_min'], 'contact_uids' => implode(',', $e['contact_uids']),
             'etag' => $etag,
             'rrule' => $e['rrule'] !== '' ? $e['rrule'] : null,
-            'rrule_until' => ($e['rrule'] !== '' && preg_match('/UNTIL=(\d{8})/', $e['rrule'], $m))
-                ? substr($m[1], 0, 4) . '-' . substr($m[1], 4, 2) . '-' . substr($m[1], 6, 2) . ' 23:59:59' : null,
+            'rrule_until' => ($e['rrule'] !== '' && preg_match('/UNTIL=(\d{8})/', $e['rrule'], $rm))
+                ? substr($rm[1], 0, 4) . '-' . substr($rm[1], 4, 2) . '-' . substr($rm[1], 6, 2) . ' 23:59:59' : null,
         ];
         static $hasRrule = null;
         if ($hasRrule === null) {
             try { $hasRrule = (bool)$crm->query("SHOW COLUMNS FROM events_index LIKE 'rrule'")->fetch(); }
-            catch (Throwable $e) { $hasRrule = false; }
+            catch (Throwable $ex) { $hasRrule = false; }
         }
         if ($hasRrule) {
-            $st = $crm->prepare('INSERT INTO events_index (obj_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag,rrule,rrule_until)
-                VALUES (:obj_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag,:rrule,:rrule_until)
-                ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
+            $st = $crm->prepare('INSERT INTO events_index (obj_id,owner_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag,rrule,rrule_until)
+                VALUES (:obj_id,:owner_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag,:rrule,:rrule_until)
+                ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),owner_id=VALUES(owner_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
                 all_day=VALUES(all_day),location=VALUES(location),description=VALUES(description),reminder_min=VALUES(reminder_min),
                 contact_uids=VALUES(contact_uids),etag=VALUES(etag),rrule=VALUES(rrule),rrule_until=VALUES(rrule_until)');
         } else {
             unset($cols['rrule'], $cols['rrule_until']);
-            $st = $crm->prepare('INSERT INTO events_index (obj_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag)
-                VALUES (:obj_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag)
-                ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
+            $st = $crm->prepare('INSERT INTO events_index (obj_id,owner_id,uid,title,starts_at,ends_at,all_day,location,description,reminder_min,contact_uids,etag)
+                VALUES (:obj_id,:owner_id,:uid,:title,:starts_at,:ends_at,:all_day,:location,:description,:reminder_min,:contact_uids,:etag)
+                ON DUPLICATE KEY UPDATE obj_id=VALUES(obj_id),owner_id=VALUES(owner_id),title=VALUES(title),starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),
                 all_day=VALUES(all_day),location=VALUES(location),description=VALUES(description),reminder_min=VALUES(reminder_min),
                 contact_uids=VALUES(contact_uids),etag=VALUES(etag)');
         }
