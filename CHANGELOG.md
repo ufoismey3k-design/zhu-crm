@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-19（续 5）
+
+### 星标双向同步（手机 ↔ 网页）
+
+- 之前两套星标互不相通：手机星标存在 vCard 的 `X-OPPO-STARRED:1`，web 星标存在 contact_meta.starred，互相看不到（web 标的梁富骏同步不到手机）。
+- **统一以 vCard 为星标唯一真相源**：
+  - web 加/取消星标 → `set_vcard_star_by_uid()` 写入/移除 `X-OPPO-STARRED:1` 并 bump synctoken，DAVx⁵ 推到手机。
+  - `vcard_starred()` 解析星标；`mirror_refresh_card()` 与 `rebuild_index.php`（每5分钟）自动把 vCard 星标回填 contact_meta → 手机标的星标出现在 web 置顶栏。
+- 实测：梁富骏加星标后 vCard 写入 X-OPPO-STARRED:1；手机原有的李工-广东雅图、潘国华博士回填到 web；全量重建 1657 张后星标栏稳定 3 人。
+- 注：星标写入会改 vCard/etag，手机下次同步生效。
+
 ## 2026-12-19（续 4）
 
 ### 备注块公共/私有 + 星标置顶

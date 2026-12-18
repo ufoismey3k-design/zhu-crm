@@ -214,6 +214,13 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
     $os->execute([$uid]);
     if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
+    $hasStarField = array_key_exists('starred', $in);
+    $oldStar = 0;
+    if ($hasStarField) {
+        $os2 = db()->prepare('SELECT starred FROM contact_meta WHERE uid=?');
+        $os2->execute([$uid]);
+        $oldStar = (int)($os2->fetchColumn() ?: 0);
+    }
     if ($noteBlocks === null) {
         // partial update (e.g. star toggle only) — keep existing note/note_blocks
         $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE starred=VALUES(starred)');
@@ -223,5 +230,14 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
     }
     mirror_update_meta($uid); // keep list mirror in sync immediately
+    // Push star to the vCard so DAVx5 syncs it to the phone.
+    if ($hasStarField && $oldStar !== $star) {
+        set_vcard_star_by_uid($uid, $star);
+        // re-read the updated card so mirror star reflects the vCard (authoritative)
+        $cs = db()->prepare('SELECT card_id FROM contacts_index WHERE uid=?');
+        $cs->execute([$uid]);
+        $cid = (int)$cs->fetchColumn();
+        if ($cid) mirror_refresh_card($cid);
+    }
     json_out(['ok' => true]);
 }

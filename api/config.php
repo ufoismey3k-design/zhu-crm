@@ -281,9 +281,22 @@ function mirror_refresh_card(int $cardId): string {
         $us->execute([basename((string)$pu)]);
         $ownerId = (int)($us->fetchColumn() ?: 1);
     }
-    $c = vcard_to_contact(parse_vcard((string)$row['carddata']), $cardId);
+    $parsed = parse_vcard((string)$row['carddata']);
+    $c = vcard_to_contact($parsed, $cardId);
     $uid = $c['uid'];
     if ($uid === '') return '';
+
+    // Star is single-sourced from the vCard: keep contact_meta.starred in sync
+    // with X-OPPO-STARRED so phone-side star changes show up in the web 置顶栏.
+    $vstar = vcard_starred($parsed);
+    $ms = db()->prepare('SELECT starred FROM contact_meta WHERE uid=?');
+    $ms->execute([$uid]);
+    $curStar = $ms->fetchColumn();
+    if ($curStar === false) {
+        db()->prepare('INSERT INTO contact_meta (uid, owner_id, starred) VALUES (?,?,?)')->execute([$uid, $ownerId, $vstar]);
+    } elseif ((int)$curStar !== $vstar) {
+        db()->prepare('UPDATE contact_meta SET starred=? WHERE uid=?')->execute([$vstar, $uid]);
+    }
 
     $mm = db()->prepare('SELECT visibility, starred, note FROM contact_meta WHERE uid=?');
     $mm->execute([$uid]);
@@ -313,4 +326,59 @@ function mirror_refresh_card(int $cardId): string {
             ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1)]);
     }
     return $uid;
+}
+
+/** Read star state from a parsed vCard (OPPO/DAVx5 X-OPPO-STARRED, plus common variants). */
+function vcard_starred(array $card): int {
+    foreach (['X-OPPO-STARRED', 'X-APPLE-STARRED', 'STARRED', 'FAVORITE'] as $k) {
+        if (!empty($card[$k][0]['value'])) {
+            $v = strtolower(trim((string)$card[$k][0]['value']));
+            if (in_array($v, ['1', 'true', 'yes'], true)) return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Write/remove the star flag in a Baikal card's raw vCard and bump its synctoken,
+ * so DAVx5 pushes the change to the phone. Card is located by uid.
+ * Returns true on success.
+ */
+function set_vcard_star_by_uid(string $uid, int $starred): bool {
+    if ($uid === '') return false;
+    $bak = db('baikal');
+    $st = $bak->prepare('SELECT id, carddata, addressbookid, uri FROM cards WHERE carddata LIKE ?');
+    // match the UID line precisely enough; uid is a hex/uuid string
+    $st->execute(['%' . $uid . '%']);
+    $found = null;
+    foreach ($st as $row) {
+        $c = parse_vcard((string)$row['carddata']);
+        if (($c['UID'][0]['value'] ?? '') === $uid) { $found = $row; break; }
+    }
+    if (!$found) return false;
+
+    $raw = str_replace(["\r\n", "\r"], "\n", (string)$found['carddata']);
+    $lines = explode("\n", $raw);
+    $out = [];
+    $hasStar = false;
+    foreach ($lines as $ln) {
+        $key = strtoupper(explode(';', explode(':', $ln, 2)[0])[0]);
+        if ($key === 'X-OPPO-STARRED') {
+            if ($starred) { $out[] = 'X-OPPO-STARRED:1'; $hasStar = true; }
+            continue; // drop old star line (add fresh below or omit)
+        }
+        if (strtoupper(trim($ln)) === 'END:VCARD') {
+            if ($starred && !$hasStar) $out[] = 'X-OPPO-STARRED:1';
+        }
+        $out[] = $ln;
+    }
+    $newRaw = implode("\r\n", $out) . "\r\n";
+    $etag = md5($newRaw);
+    $bak->prepare('UPDATE cards SET carddata=?, etag=?, lastmodified=?, size=? WHERE id=?')
+        ->execute([$newRaw, $etag, time(), strlen($newRaw), $found['id']]);
+    $ab = (int)$found['addressbookid'];
+    $bak->prepare('UPDATE addressbooks SET synctoken=synctoken+1 WHERE id=?')->execute([$ab]);
+    $bak->prepare('INSERT INTO addressbookchanges (uri, synctoken, addressbookid, operation) VALUES (?, (SELECT synctoken FROM addressbooks WHERE id=?), ?, 2)')
+        ->execute([$found['uri'], $ab, $ab]);
+    return true;
 }
