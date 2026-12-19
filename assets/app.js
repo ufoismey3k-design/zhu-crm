@@ -213,18 +213,18 @@
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
       const star = ''; // starred cards use the 3D star emblem instead of a text badge
       const starCrown = c.starred ? `<div class="cc-crown">
-        <svg viewBox="0 0 100 100" class="cc-star-svg" aria-label="星标">
+        <svg viewBox="0 0 480 480" class="cc-star-svg" aria-label="星标">
           <defs><linearGradient id="mg${c.id}" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#fff3c4"/><stop offset="25%" stop-color="#e8c25a"/>
             <stop offset="50%" stop-color="#fff8dc"/><stop offset="75%" stop-color="#c9982e"/>
             <stop offset="100%" stop-color="#f5d976"/>
           </linearGradient></defs>
-          <g fill="url(#mg${c.id})">
-            <path d="M50 6 L58 34 L50 40 L42 34 Z"/>
-            <path d="M94 38 L68 46 L64 38 L70 31 Z"/>
-            <path d="M78 90 L58 66 L66 60 L72 66 Z"/>
-            <path d="M22 90 L34 64 L42 70 L36 78 Z"/>
-            <path d="M6 38 L32 44 L36 52 L28 54 Z"/>
+          <g transform="translate(240, 240)" fill="url(#mg${c.id})">
+            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(0)" />
+            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(72)" />
+            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(144)" />
+            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(216)" />
+            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(288)" />
           </g>
         </svg>
       </div>` : '';
