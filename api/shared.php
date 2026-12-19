@@ -75,8 +75,9 @@ function person_view(int $personId, int $viewerId): ?array {
 
 // ---- list: public people I'm linked to ----
 if ($action === 'list' && $method === 'GET') {
-    $st = db()->prepare('SELECT p.id, p.label, p.phones, p.status, p.owner_id, p.created_at
+    $st = db()->prepare('SELECT p.id, p.label, p.phones, p.status, p.owner_id, p.created_at, u.displayname AS owner_name
                          FROM shared_persons p JOIN shared_links l ON l.person_id=p.id
+                         LEFT JOIN users u ON u.id=p.owner_id
                          WHERE l.user_id=? AND l.status="active" ORDER BY p.created_at DESC');
     $st->execute([$uid]);
     json_out(['items' => $st->fetchAll()]);

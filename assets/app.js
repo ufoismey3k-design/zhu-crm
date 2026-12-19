@@ -1239,11 +1239,17 @@
     }
     $('#sharedList').innerHTML = '<div class="contact-grid">' + items.map(p => {
       const phones = JSON.parse(p.phones || '[]');
-      return `<div class="contact-card" data-pid="${p.id}">
-        <div class="c-avatar">${esc(initial(p.label))}</div>
-        <div class="c-name">${esc(p.label)}</div>
-        <div class="c-org">${esc(phones.join(' · '))}</div>
-        <div class="c-tags"><span class="t">${p.status === 'silent' ? '沉默' : '共享中'}</span></div>
+      const silent = p.status === 'silent';
+      const badge = `<span class="badge ${silent ? 'private' : 'shared'}">${silent ? '沉默' : '共享中'}</span>`;
+      return `<div class="contact-card shared-card" data-pid="${p.id}">
+        <div class="cc-badges">${badge}</div>
+        <div class="cc-body">
+          <div class="cc-head"><div class="cc-avatar">${esc(initial(p.label))}</div><div class="cc-id">
+            <div class="cc-name">${esc(p.label)}</div>
+            <div class="cc-org">${esc(p.owner_name ? '由 ' + p.owner_name + ' 共享' : '')}</div>
+          </div></div>
+          <div class="cc-tel">${esc(phones.join(' · '))}</div>
+        </div>
       </div>`;
     }).join('') + '</div>';
     $$('#sharedList .contact-card').forEach(el => el.onclick = () => openSharedPerson(+el.dataset.pid));

@@ -509,3 +509,8 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .mb-ico.on{color:var(--gold2);border-color:var(--gold-dim);background:rgba(212,175,55,.12)}
 .mb-edit-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .meta-block.mb-editing{padding:12px 14px;border-radius:12px;background:rgba(212,175,55,.04);border:1px solid var(--gold-dim);margin-bottom:10px}
+
+/* ===== shared contact cards (reuse home card skeleton) ===== */
+.shared-card{min-height:120px}
+.shared-card .cc-body{padding:16px}
+.shared-card .cc-avatar{background:linear-gradient(135deg,#1b2a26,#141c1a);border-color:rgba(76,175,125,.4);color:var(--green)}

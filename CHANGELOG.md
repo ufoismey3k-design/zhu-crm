@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 15）
+
+### 共享联系人卡片复用首页样式
+
+- 现象：共享联系人页卡片用 c-avatar/c-name/c-org 等 class，CSS 里根本没定义，样式全裸。
+- 修复：改用首页 cc-* 卡片骨架（cc-body/cc-head/cc-avatar/cc-name/cc-org/cc-tel/cc-badges），状态映射为 badge（共享中绿/沉默灰）；shared.php list 加 LEFT JOIN users 返回 owner_name，卡片显示"由 XX 共享"。
+- 共享联系人无 uid/照片/星标，故用文字头像（绿色调区分），不铺照片。
+- 实测：shared API 正常（当前 0 位共享联系人），网站 200。
+
 ## 2026-12-19（续 14）
 
 ### 修复日程关联联系人显示 uid 前8位
