@@ -212,11 +212,18 @@
       const tel = c.tel[0]?.number || '';
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
       const star = c.starred ? '<span class="badge star">★</span>' : '';
-      return `<div class="contact-card" data-id="${c.id}" data-uid="${esc(c.uid)}">
+      const starCrown = c.starred ? `<div class="cc-crown"><span>★</span></div>` : '';
+      const photo = `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">`;
+      return `<div class="contact-card ${c.starred ? 'is-star' : ''}" data-id="${c.id}" data-uid="${esc(c.uid)}">
+        ${photo}
+        <div class="cc-shade"></div>
         <div class="cc-badges">${star}${vis}</div>
-        <div class="cc-head"><div class="cc-avatar">${esc(initial(c.name))}</div><div style="min-width:0"><div class="cc-name">${esc(c.name)}</div><div class="cc-org">${esc(c.org || c.title || '')}</div></div></div>
-        <div class="cc-tel">${esc(tel)}</div>
-        ${c.categories.length ? `<div class="cc-tags">${c.categories.slice(0, 3).map(t => `<span class="cc-tag">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${starCrown}
+        <div class="cc-body">
+          <div class="cc-head"><div class="cc-avatar">${esc(initial(c.name))}</div><div class="cc-id"><div class="cc-name">${esc(c.name)}</div><div class="cc-org">${esc(c.org || c.title || '')}</div></div></div>
+          <div class="cc-tel">${esc(tel)}</div>
+          ${c.categories.length ? `<div class="cc-tags">${c.categories.slice(0, 3).map(t => `<span class="cc-tag">${esc(t)}</span>`).join('')}</div>` : ''}
+        </div>
       </div>`;
     }).join('');
     $$('.contact-card').forEach(el => el.addEventListener('click', () => openContact(+el.dataset.id)));
