@@ -50,6 +50,21 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const initial = (name) => (name || '?').trim().charAt(0);
   const photoUrl = (uid, v = '') => `api/photo.php?action=raw&uid=${encodeURIComponent(uid)}${v ? '&v=' + v : ''}`;
+  // Golden five-point star emblem — one definition, reused everywhere (card, star bar, detail, edit).
+  const starSvg = (key) => `<svg viewBox="0 0 480 480" class="cc-star-svg" aria-label="星标">
+    <defs><linearGradient id="mg${key}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff3c4"/><stop offset="25%" stop-color="#e8c25a"/>
+      <stop offset="50%" stop-color="#fff8dc"/><stop offset="75%" stop-color="#c9982e"/>
+      <stop offset="100%" stop-color="#f5d976"/>
+    </linearGradient></defs>
+    <g transform="translate(240, 240)" fill="url(#mg${key})">
+      <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(0)" />
+      <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(72)" />
+      <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(144)" />
+      <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(216)" />
+      <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(288)" />
+    </g>
+  </svg>`;
   const relTime = (s) => {
     if (!s) return '';
     const d = new Date(String(s).replace(' ', 'T'));
@@ -207,9 +222,19 @@
       bar.innerHTML = '<div class="star-empty">星标联系人可以置顶到此栏</div>';
       return;
     }
-    bar.innerHTML = `<div class="star-bar-title">★ 星标置顶</div><div class="star-chips">` +
-      items.map(c => `<button class="star-chip" data-id="${c.id}" title="${esc(c.org || '')}">${esc(c.name)}</button>`).join('') + '</div>';
-    $$('#starBar .star-chip').forEach(b => b.onclick = () => {
+    bar.innerHTML = `<div class="star-bar-title">✦ 星标置顶 · 重要的人</div><div class="star-mini-grid">` +
+      items.map(c => {
+        const photo = `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">`;
+        return `<div class="contact-card is-star star-mini" data-id="${c.id}" data-uid="${esc(c.uid)}" title="打开 ${esc(c.name)}">
+          ${photo}<div class="cc-shade"></div>
+          <div class="cc-crown">${starSvg('sb' + c.id)}</div>
+          <div class="cc-body"><div class="cc-head">
+            <div class="cc-avatar">${esc(initial(c.name))}</div>
+            <div class="cc-id"><div class="cc-name">${esc(c.name)}</div>${c.org ? `<div class="cc-org">${esc(c.org)}</div>` : ''}</div>
+          </div></div>
+        </div>`;
+      }).join('') + '</div>';
+    $$('#starBar .star-mini').forEach(b => b.onclick = () => {
       if (b.dataset.id) openContact(+b.dataset.id);
     });
   }
@@ -242,22 +267,7 @@
       const tel = c.tel[0]?.number || '';
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
       const star = ''; // starred cards use the 3D star emblem instead of a text badge
-      const starCrown = c.starred ? `<div class="cc-crown">
-        <svg viewBox="0 0 480 480" class="cc-star-svg" aria-label="星标">
-          <defs><linearGradient id="mg${c.id}" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#fff3c4"/><stop offset="25%" stop-color="#e8c25a"/>
-            <stop offset="50%" stop-color="#fff8dc"/><stop offset="75%" stop-color="#c9982e"/>
-            <stop offset="100%" stop-color="#f5d976"/>
-          </linearGradient></defs>
-          <g transform="translate(240, 240)" fill="url(#mg${c.id})">
-            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(0)" />
-            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(72)" />
-            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(144)" />
-            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(216)" />
-            <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(288)" />
-          </g>
-        </svg>
-      </div>` : '';
+      const starCrown = c.starred ? `<div class="cc-crown">${starSvg('card' + c.id)}</div>` : '';
       const photo = `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">`;
       return `<div class="contact-card ${c.starred ? 'is-star' : ''}" data-id="${c.id}" data-uid="${esc(c.uid)}">
         ${photo}
@@ -353,9 +363,11 @@
 
     const hero = `
       <div class="d-hero">
-        <img class="d-photo" id="dPhoto" src="${photoUrl(c.uid, Date.now())}" alt="" onerror="this.style.display='none'">
-        <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}</div>
-        <div class="d-name">${esc(c.name)}</div>
+        <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}<img class="d-avatar-photo" src="${photoUrl(c.uid, Date.now())}" alt="" onerror="this.remove()"></div>
+        <div class="d-name-row">
+          <div class="d-name">${esc(c.name)}</div>
+          ${!edit ? `<button class="hero-star ${c.starred ? 'on' : ''}" id="heroStar" data-star="${c.starred ? 1 : 0}" title="${c.starred ? '取消星标' : '设为星标'}">${starSvg('hero' + c.id)}</button>` : ''}
+        </div>
         ${c.org || c.title ? `<div class="d-org">${esc([c.org, c.title].filter(Boolean).join(' · '))}</div>` : ''}
         <div class="d-hero-actions">
           <button class="btn-sm" id="editBtn">${edit ? '✕ 取消编辑' : '✎ 编辑资料'}</button>
@@ -379,10 +391,7 @@
           <div class="tag-add"><input id="tagInput" placeholder="自定义标签，回车添加"><button class="btn-sm" id="tagAddBtn">添加</button></div>
         </div>
         <div class="d-sec">
-          <h3>◈ 星标与备忘 <span class="muted" style="font-size:11px;font-weight:400">公共块会同步给共享联系人</span></h3>
-          <div class="vis-row">
-            <button class="vis-btn ${c.starred ? 'on' : ''}" data-v="star">★ 星标 ${c.starred ? '· 已置顶' : ''}</button>
-          </div>
+          <h3>◈ 备忘 <span class="muted" style="font-size:11px;font-weight:400">公共块会同步给共享联系人</span></h3>
           <div id="metaNotes">
             ${(c.note_blocks || [{label:'',text:''}]).map((b, i) => metaBlockHtml(b, i)).join('')}
           </div>
@@ -426,7 +435,7 @@
   function editFormHtml(c) {
     return `<form id="editForm">
       <div class="d-sec">
-        <button type="button" class="vis-btn star-toggle ${c.starred ? 'on' : ''}" data-star="${c.starred ? 1 : 0}">★ ${c.starred ? '已星标 · 点击取消' : '设为星标（置顶首页）'}</button>
+        <button type="button" class="vis-btn star-toggle ${c.starred ? 'on' : ''}" data-star="${c.starred ? 1 : 0}"><span class="st-ico">${starSvg('edit' + c.id)}</span> ${c.starred ? '已星标 · 点击取消' : '设为星标（置顶首页）'}</button>
         <h3>◈ 姓名</h3>
         <label class="ef"><span>显示姓名</span><input name="fn" value="${esc(c.name)}"></label>
         <div class="ef-row">
@@ -477,15 +486,25 @@
   }
 
   // private memo block (label + text), used in view mode
-  function metaBlockHtml(b, i) {
+  function metaBlockHtml(b, i, editing = false) {
     const scope = b.scope === 'shared' ? 'shared' : 'private';
-    return `<div class="meta-block" data-i="${i}" data-scope="${scope}">
-      <div class="mb-head"><input class="mb-label" value="${esc(b.label || '')}" placeholder="栏目标题，如：过敏源 / 偏好 / 重要事项"><button type="button" class="mb-del" title="删除此栏">×</button></div>
-      <textarea class="mb-text" placeholder="内容…">${esc(b.text || '')}</textarea>
-      <div class="mb-scope">
-        <button type="button" class="mb-scope-btn ${scope === 'private' ? 'on' : ''}" data-s="private" title="只有自己可见">🔒 私有</button>
-        <button type="button" class="mb-scope-btn ${scope === 'shared' ? 'on' : ''}" data-s="shared" title="共享联系人都能看见">🌐 公共</button>
-      </div>
+    const label = esc(b.label || ''), text = esc(b.text || '');
+    const scopeIcons = `<span class="mb-icons">
+      <button type="button" class="mb-ico mb-edit" title="修改">✎</button>
+      <button type="button" class="mb-ico mb-scope-btn ${scope === 'private' ? 'on' : ''}" data-s="private" title="私有 · 只有自己可见">🔒</button>
+      <button type="button" class="mb-ico mb-scope-btn ${scope === 'shared' ? 'on' : ''}" data-s="shared" title="公共 · 共享联系人都能看见">🌐</button>
+      <button type="button" class="mb-ico mb-del" title="删除">×</button>
+    </span>`;
+    if (editing) {
+      return `<div class="meta-block mb-editing" data-i="${i}" data-scope="${scope}">
+        <input class="mb-label" value="${label}" placeholder="栏目标题，如：过敏源 / 偏好">
+        <textarea class="mb-text" placeholder="内容…">${text}</textarea>
+        <div class="mb-edit-actions"><button type="button" class="btn-sm mb-done">✓ 完成</button>${scopeIcons}</div>
+      </div>`;
+    }
+    return `<div class="meta-block mb-record ${scope === 'shared' ? 'is-shared' : ''}" data-i="${i}" data-scope="${scope}" data-label="${label}" data-text="${text}">
+      <div class="mb-rec-head">${label ? `<b>${label}</b>` : '<b class="muted">未命名</b>'}${scopeIcons}</div>
+      <div class="mb-rec-text">${text || '<span class="muted">（空）</span>'}</div>
     </div>`;
   }
 
@@ -545,7 +564,7 @@
         c.starred = next;
         st.dataset.star = next;
         st.classList.toggle('on', !!next);
-        st.textContent = next ? '★ 已星标 · 点击取消' : '★ 设为星标（置顶首页）';
+        st.lastChild.textContent = next ? ' 已星标 · 点击取消' : ' 设为星标（置顶首页）';
         toast(next ? '已加星标，首页置顶' : '已取消星标');
         loadStarBar();
       }
@@ -693,11 +712,14 @@
 
   // Collect structured private memo blocks from the drawer
   function collectMetaBlocks() {
-    return $$('#metaNotes .meta-block').map(b => ({
-      label: b.querySelector('.mb-label')?.value || '',
-      text: b.querySelector('.mb-text')?.value || '',
-      scope: b.dataset.scope || 'private',
-    }));
+    return $$('#metaNotes .meta-block').map(b => {
+      const inp = b.querySelector('.mb-label'), ta = b.querySelector('.mb-text');
+      return {
+        label: inp ? inp.value : (b.dataset.label || ''),
+        text: ta ? ta.value : (b.dataset.text || ''),
+        scope: b.dataset.scope || 'private',
+      };
+    });
   }
 
   // Save private memo (uid/visibility/starred/note_blocks) — shared by the button + leave guard
@@ -736,31 +758,51 @@
     $('#tagInput').onkeydown = e => { if (e.key === 'Enter') $('#tagAddBtn').click(); };
     $$('#tagEdit .t').forEach(t => t.onclick = () => saveTags(c.categories.filter(x => x !== t.dataset.tag)));
     $$('.qtag').forEach(b => b.onclick = () => saveTags([...new Set([...c.categories, b.dataset.qtag])]));
-    $$('.vis-btn').forEach(b => b.onclick = async () => {
-      const payload = { uid: c.uid, visibility: c.visibility, starred: c.starred, note_blocks: collectMetaBlocks() };
-      if (b.dataset.v === 'star') payload.starred = c.starred ? 0 : 1;
-      const r = await post('contacts.php?action=meta', payload);
-      if (r.ok) { toast('已保存'); openContact(c.id, true); loadContacts(); }
-    });
-    // private memo blocks: add / delete / dirty tracking
+    // star toggle from hero (name row) or edit form — both use data-star
+    const toggleStar = async (btn) => {
+      const next = btn.dataset.star === '1' ? 0 : 1;
+      const r = await post('contacts.php?action=meta', { uid: c.uid, starred: next });
+      if (r.ok) { toast(next ? '已加星标' : '已取消星标'); openContact(c.id, true); loadContacts(); }
+    };
+    if ($('#heroStar')) $('#heroStar').onclick = () => toggleStar($('#heroStar'));
+    $$('.vis-btn.star-toggle').forEach(b => b.onclick = () => toggleStar(b));
+    // memo blocks are display-first records with inline edit / scope toggles
     if ($('#metaNotes')) {
-      $('#metaNotes').addEventListener('input', markDirty);
-      $('#metaNotes').addEventListener('click', (e) => {
-        const del = e.target.closest('.mb-del');
-        if (del) { del.closest('.meta-block').remove(); markDirty(); return; }
+      $('#metaNotes').addEventListener('click', async (e) => {
+        const block = e.target.closest('.meta-block');
+        if (!block) return;
+        const editBtn = e.target.closest('.mb-edit');
+        if (editBtn) {
+          const data = { label: block.dataset.label || '', text: block.dataset.text || '', scope: block.dataset.scope || 'private' };
+          block.outerHTML = metaBlockHtml(data, +block.dataset.i, true);
+          return;
+        }
+        const done = e.target.closest('.mb-done');
+        if (done) {
+          const label = block.querySelector('.mb-label').value.trim();
+          const text = block.querySelector('.mb-text').value.trim();
+          const scope = block.dataset.scope || 'private';
+          block.outerHTML = metaBlockHtml({ label, text, scope }, +block.dataset.i, false);
+          await submitMeta(c);
+          return;
+        }
         const sb = e.target.closest('.mb-scope-btn');
         if (sb) {
-          const block = sb.closest('.meta-block');
           const scope = sb.dataset.s;
           block.dataset.scope = scope;
           $$('.mb-scope-btn', block).forEach(x => x.classList.toggle('on', x === sb));
-          markDirty();
+          block.classList.toggle('is-shared', scope === 'shared');
+          await submitMeta(c);
+          return;
         }
+        const del = e.target.closest('.mb-del');
+        if (del) { block.remove(); await submitMeta(c); }
       });
     }
     if ($('#addMetaBlock')) $('#addMetaBlock').onclick = () => {
-      $('#metaNotes').insertAdjacentHTML('beforeend', metaBlockHtml({label:'',text:''}, $$('#metaNotes .meta-block').length));
-      markDirty();
+      const i = $$('#metaNotes .meta-block').length;
+      $('#metaNotes').insertAdjacentHTML('beforeend', metaBlockHtml({label:'',text:''}, i, true));
+      $('#metaNotes .meta-block:last-child .mb-label').focus();
     };
     $('#saveMeta').onclick = async () => { await submitMeta(c); };
     $('#addLogBtn').onclick = async () => {
