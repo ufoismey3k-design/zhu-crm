@@ -521,3 +521,18 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .d-hero-fade{position:absolute;top:0;left:0;right:0;height:230px;z-index:1;pointer-events:none;background:linear-gradient(to bottom,rgba(10,10,16,.05) 0%,rgba(10,10,16,.15) 40%,#0a0a10 92%)}
 .d-hero-inner{position:relative;z-index:2}
 .d-hero.has-photo .d-avatar{border:2px solid rgba(212,175,55,.7);box-shadow:0 4px 20px rgba(0,0,0,.5)}
+
+/* ===== birthday type toggle ===== */
+.bday-type{display:flex;gap:8px}
+.bday-type-btn{padding:7px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--muted);cursor:pointer;font-size:13px;transition:.2s}
+.bday-type-btn:hover{border-color:var(--gold-dim)}
+.bday-type-btn.on{background:rgba(212,175,55,.15);border-color:var(--gold);color:var(--gold2);font-weight:600}
+
+/* ===== calendar lunar labels ===== */
+.cal-cell{min-height:84px}
+.cal-lunar{display:block;font-size:10px;line-height:1.2;margin-top:3px;color:#8a8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-lunar.lk-festival{color:#e8625a;font-weight:600}
+.cal-lunar.lk-jieqi{color:#5fb89a}
+.cal-lunar.lk-month{color:var(--gold-dim)}
+.cal-cell.today .cal-lunar{color:#c9c4d6}
+@media(max-width:900px){.cal-cell{min-height:64px}.cal-lunar{font-size:9px}}

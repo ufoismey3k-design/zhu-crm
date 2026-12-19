@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS contact_meta (
   starred TINYINT(1) NOT NULL DEFAULT 0,
   note TEXT,
   note_blocks TEXT,
+  bday_type ENUM('solar','lunar') NOT NULL DEFAULT 'solar',
+  lunar_bday VARCHAR(20) DEFAULT NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (owner_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -69,6 +69,20 @@
       <polygon points="0,78 66,126 66,187 0,139 -66,187 -66,126" transform="rotate(288)" />
     </g>
   </svg>`;
+  const CN_MONTHS = ['正','二','三','四','五','六','七','八','九','十','冬','腊'];
+  // "08-15" -> "农历八月十五"; "06-15闰" -> "农历闰六月十五"
+  function lunarBdayText(s) {
+    if (!s) return '';
+    const m = String(s).match(/^(\d{1,2})-(\d{1,2})(闰)?$/);
+    if (!m) return '农历 ' + s;
+    const mo = +m[1], da = +m[2], leap = !!m[3];
+    if (mo < 1 || mo > 12 || da < 1 || da > 30) return '农历 ' + s;
+    const dayCn = da === 10 ? '初十' : da < 10 ? '初' + '一二三四五六七八九'[da-1]
+      : da === 20 ? '二十' : da === 30 ? '三十'
+      : da < 20 ? '十' + '一二三四五六七八九'[da-11]
+      : '二十' + '一二三四五六七八九'[da-21];
+    return `农历${leap ? '闰' : ''}${CN_MONTHS[mo-1]}月${dayCn}`;
+  }
   const relTime = (s) => {
     if (!s) return '';
     const d = new Date(String(s).replace(' ', 'T'));
@@ -223,11 +237,55 @@
     $('#nextPage').addEventListener('click', () => { page++; loadContacts(); });
   }
 
+  // Convert one birthday record to the next occurrence's solar date + label.
+  function nextBirthday(b, today) {
+    let mo, da, leap = false, kind = 'solar';
+    if (b.type === 'lunar') {
+      const m = String(b.lunar).match(/^(\d{1,2})-(\d{1,2})(闰)?$/);
+      if (!m) return null;
+      mo = +m[1]; da = +m[2]; leap = !!m[3]; kind = 'lunar';
+    } else {
+      const m = String(b.solar).match(/(?:^|-)(\d{1,2})-(\d{1,2})$/);
+      if (!m) return null;
+      mo = +m[1]; da = +m[2];
+    }
+    if (mo < 1 || mo > 12 || da < 1 || da > 30) return null;
+    const thisYear = today.getFullYear();
+    for (let y = thisYear; y <= thisYear + 2; y++) {
+      let solarYmd;
+      if (kind === 'lunar') {
+        // Try requested month (negative = leap); fall back to normal month if
+        // that leap month doesn't exist this year.
+        let lu = null;
+        try { lu = Lunar.fromYmd(y, leap ? -mo : mo, da); } catch(e) {}
+        if (!lu && leap) { try { lu = Lunar.fromYmd(y, mo, da); } catch(e2) {} }
+        if (!lu) continue;
+        solarYmd = lu.getSolar().toYmd();
+      } else {
+        if (mo === 2 && da === 29 && !((y%4===0 && y%100!==0)||y%400===0)) { /* not leap */ }
+        const dim = new Date(y, mo, 0).getDate();
+        solarYmd = `${y}-${String(mo).padStart(2,'0')}-${String(Math.min(da, dim)).padStart(2,'0')}`;
+      }
+      const d = new Date(solarYmd + 'T00:00:00');
+      if (d < today) continue;
+      const days = Math.round((d - today) / 86400000);
+      return { days, solar: solarYmd, label: kind === 'lunar' ? lunarBdayText(b.lunar) : b.solar };
+    }
+    return null;
+  }
+
   async function loadBirthdays() {
     const bar = $('#birthBar');
     if (!bar) return;
-    const r = await api('contacts.php?action=birthdays&days=30');
-    const items = (r.data && r.data.items) || [];
+    const r = await api('contacts.php?action=birthdays');
+    const all = (r.data && r.data.items) || [];
+    const today = new Date(); today.setHours(0,0,0,0);
+    const items = [];
+    for (const b of all) {
+      const nb = nextBirthday(b, today);
+      if (nb && nb.days <= 30) items.push({ ...b, ...nb });
+    }
+    items.sort((a,b) => a.days - b.days || a.name.localeCompare(b.name));
     if (!items.length) {
       bar.innerHTML = '<div class="birth-empty">未来 30 天没有生日</div>';
       return;
@@ -235,7 +293,8 @@
     bar.innerHTML = `<div class="birth-title">🎂 即将到来的生日</div><div class="birth-chips">` +
       items.map(b => {
         const when = b.days === 0 ? '今天' : b.days === 1 ? '明天' : b.days + ' 天后';
-        return `<button class="birth-chip ${b.days <= 3 ? 'soon' : ''}" data-id="${b.id}" title="${esc(b.name)} 生日 ${esc(b.date)}">${esc(b.name)} <span class="birth-when">${when}</span></button>`;
+        const tip = `${b.name} · ${b.label} → ${b.solar}`;
+        return `<button class="birth-chip ${b.days <= 3 ? 'soon' : ''}" data-id="${b.id}" title="${esc(tip)}">${esc(b.name)} <span class="birth-when">${when}</span></button>`;
       }).join('') + '</div>';
     $$('#birthBar .birth-chip').forEach(b => b.onclick = () => {
       if (b.dataset.id) openContact(+b.dataset.id);
@@ -420,11 +479,11 @@
           return parts ? `<div class="d-info-row"><span class="ic">⌖</span><span>${esc(parts)} <span class="muted">· ${esc(typeLabel(ADR_TYPES, a.type))}</span></span></div>` : '';
         }).join('')}
         ${(c.ims || []).map(im => `<div class="d-info-row"><span class="ic">◈</span><span>${esc(typeLabel(IM_TYPES, im.type))}: ${esc(im.value)}</span></div>`).join('')}
-        ${c.bday ? `<div class="d-info-row"><span class="ic">◷</span><span>生日 ${esc(c.bday)}</span></div>` : ''}
+        ${(c.bday_type === 'lunar') ? (c.lunar_bday ? `<div class="d-info-row"><span class="ic">◷</span><span>${esc(lunarBdayText(c.lunar_bday))} <span class="muted">· 农历</span></span></div>` : '') : (c.bday ? `<div class="d-info-row"><span class="ic">◷</span><span>生日 ${esc(c.bday)} <span class="muted">· 新历</span></span></div>` : '')}
         ${(c.related || []).map(r => `<div class="d-info-row"><span class="ic">⚭</span><span>${esc(typeLabel(REL_TYPES, r.type))} · ${esc(r.name)}</span></div>`).join('')}
         ${c.url ? `<div class="d-info-row"><span class="ic">↗</span><span>${esc(c.url)}</span></div>` : ''}
         ${c.note ? `<div class="d-info-row"><span class="ic">▤</span><span style="white-space:pre-wrap">${esc(c.note)}</span></div>` : ''}
-        ${(!c.org && !c.title && !c.tel.length && !c.email.length && !(c.addresses||[]).length && !c.bday && !c.note) ? '<div class="muted">暂无资料，点「编辑资料」补充</div>' : ''}
+        ${(!c.org && !c.title && !c.tel.length && !c.email.length && !(c.addresses||[]).length && !c.bday && !c.lunar_bday && !c.note) ? '<div class="muted">暂无资料，点「编辑资料」补充</div>' : ''}
       </div>`;
     const logs = c.interactions.map(i => `<div class="log-item"><span class="log-kind">${esc(i.kind)}</span>${esc(i.content)}<div class="log-meta">${esc(i.author)} · ${esc(i.happened_at)} <a href="#" class="log-del" data-id="${i.id}" style="color:var(--red);float:right">删除</a></div></div>`).join('') || '<div class="muted">还没有交流记录</div>';
     const deals = c.deals.map(d => `<div class="log-item"><b>${esc(d.title)}</b> <span class="muted">· ${esc(d.kind)}</span>${d.amount ? ` <span style="color:var(--gold2)">¥${d.amount}</span>` : ''}<div class="log-meta">${esc(d.author)} · ${esc(d.created_at)}</div></div>`).join('') || '<div class="muted">暂无</div>';
@@ -549,7 +608,14 @@
       </div>
       <div class="d-sec">
         <h3>◈ 其他</h3>
-        <label class="ef"><span>生日 (YYYY-MM-DD)</span><input name="bday" value="${esc(c.bday || '')}" placeholder="1990-05-15"></label>
+        <label class="ef"><span>生日类型</span>
+          <div class="bday-type">
+            <button type="button" class="bday-type-btn ${(c.bday_type||'solar')==='solar'?'on':''}" data-bt="solar">新历</button>
+            <button type="button" class="bday-type-btn ${c.bday_type==='lunar'?'on':''}" data-bt="lunar">农历</button>
+          </div>
+        </label>
+        <label class="ef bday-solar-row" ${c.bday_type==='lunar'?'hidden':''}><span>新历生日 (YYYY-MM-DD)</span><input name="bday" value="${esc(c.bday || '')}" placeholder="1990-05-15"></label>
+        <label class="ef bday-lunar-row" ${c.bday_type!=='lunar'?'hidden':''}><span>农历生日 (月-日)</span><input name="lunar_bday" value="${esc(c.lunar_bday || '')}" placeholder="例：08-15，闰月写 06-15闰"></label>
         <label class="ef"><span>网站</span><input name="url" value="${esc(c.url || '')}" placeholder="https://"></label>
         <label class="ef"><span>备注</span><textarea class="note-area" name="vnote" placeholder="跟手机通讯录的备注同步">${esc(c.note || '')}</textarea></label>
       </div>
@@ -622,6 +688,15 @@
 
   function bindEditForm() {
     const c = currentContact;
+    // birthday type toggle (solar = vCard BDAY, lunar = contact_meta field)
+    $$('.bday-type-btn').forEach(b => b.onclick = () => {
+      const t = b.dataset.bt;
+      $$('.bday-type-btn').forEach(x => x.classList.toggle('on', x === b));
+      const sr = $('#editForm .bday-solar-row'), lr = $('#editForm .bday-lunar-row');
+      if (sr) sr.hidden = t !== 'solar';
+      if (lr) lr.hidden = t !== 'lunar';
+      markDirty();
+    });
     // star toggle (vCard-independent, saved to contact_meta)
     const st = $('#editForm .star-toggle');
     if (st) st.onclick = async () => {
@@ -766,9 +841,17 @@
     }
     if (r.ok) {
       clearDirty(); synced = true;
-      toast('已保存并同步到手机');
+      // Save birthday type to contact_meta (lunar is web-only, never touches vCard).
+      const btBtn = $('#editForm .bday-type-btn.on');
+      const bdayType = btBtn ? btBtn.dataset.bt : 'solar';
+      await post('contacts.php?action=meta', {
+        uid: c.uid, bday_type: bdayType,
+        lunar_bday: f.elements['lunar_bday']?.value || '',
+      });
+      toast('已保存');
       const bigWasOpen = $('#modalBox')?.classList.contains('modal-edit');
-      await openContact(c.id, true); await loadContacts();
+      await openContact(c.id, true);
+      await loadContacts();
       synced = true; // openContact reset the guard; mark this session as synced
       if (bigWasOpen) await openBig(currentContact); // refresh expanded editor in place
       return true;
@@ -1717,6 +1800,19 @@
     renderDayList();
   }
 
+  // Short lunar label for a calendar cell: festival > solar term > lunar day.
+  function lunarCellLabel(y, m, d) {
+    try {
+      const lu = Solar.fromYmd(y, m + 1, d).getLunar();
+      const fests = lu.getFestivals();
+      if (fests && fests.length) return { text: fests[0], kind: 'festival' };
+      const jq = lu.getJieQi();
+      if (jq) return { text: jq, kind: 'jieqi' };
+      const dayCn = lu.getDayInChinese();
+      if (dayCn === '初一') return { text: lu.getMonthInChinese() + '月', kind: 'month' };
+      return { text: dayCn, kind: 'day' };
+    } catch(e) { return null; }
+  }
   function renderCalendar() {
     $('#calTitle').textContent = `${calYear} 年 ${calMonth + 1} 月`;
     const ws = +(prefs.weekStart ?? 0); // 0 = Sunday, 1 = Monday
@@ -1735,7 +1831,9 @@
       const evs = calEvents.filter(e => evDate(e) === date);
       const cls = [date === today ? 'today' : '', date === calSelected ? 'selected' : ''].filter(Boolean).join(' ');
       const marks = evs.slice(0, 3).map(e => `<span class="cal-mark${e.rrule ? ' rec' : ''}" title="${esc(e.title)}${e.rrule ? '（重复）' : ''}"></span>`).join('');
-      cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${marks}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</div>`);
+      const lc = lunarCellLabel(calYear, calMonth, d);
+      const lunarHtml = lc ? `<span class="cal-lunar lk-${lc.kind}" title="农历 ${esc(lc.text)}">${esc(lc.text)}</span>` : '';
+      cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${lunarHtml}${marks}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</div>`);
     }
     const total = offset + days;
     const fill = (7 - total % 7) % 7;

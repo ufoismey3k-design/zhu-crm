@@ -135,44 +135,35 @@ if ($action === 'starred') {
 
 // GET upcoming birthdays (next 30 days) from vCard BDAY fields
 if ($action === 'birthdays') {
-    $days = max(1, min(90, (int)($_GET['days'] ?? 30)));
-    $st = db()->prepare('SELECT card_id, uid, name, full_json FROM contacts_index WHERE owner_id=?');
+    // Return EVERY contact that has a birthday. The client converts lunar ->
+    // solar with lunar.js and filters to the next N days. Very few contacts have
+    // birthdays, so payload is tiny; this keeps lunar math in one place (JS).
+    $st = db()->prepare('SELECT i.card_id, i.uid, i.name, i.full_json, m.bday_type, m.lunar_bday
+                         FROM contacts_index i LEFT JOIN contact_meta m ON m.uid=i.uid
+                         WHERE i.owner_id=?');
     $st->execute([(int)$u['id']]);
     $items = [];
-    $today = new DateTime('today');
     foreach ($st as $r) {
         $c = json_decode((string)$r['full_json'], true);
-        $bday = trim((string)($c['bday'] ?? ''));
-        if ($bday === '') continue;
-        // Accept YYYY-MM-DD, --MM-DD, MM-DD
-        if (preg_match('/(\d{4})-(\d{2})-(\d{2})/', $bday, $m)) { $mo = (int)$m[2]; $da = (int)$m[3]; }
-        elseif (preg_match('/(\d{2})-(\d{2})/', $bday, $m)) { $mo = (int)$m[1]; $da = (int)$m[2]; }
-        else continue;
-        if ($mo < 1 || $mo > 12 || $da < 1 || $da > 31) continue;
-        $year = (int)$today->format('Y');
-        // handle Feb 29 on non-leap years
-        if ($mo === 2 && $da === 29 && !checkdate(2, 29, $year)) $da = 28;
-        if (!checkdate($mo, $da, $year)) continue;
-        $next = new DateTime(sprintf('%04d-%02d-%02d', $year, $mo, $da));
-        if ($next < $today) {
-            $ny = $year + 1;
-            if ($mo === 2 && $da === 29 && !checkdate(2, 29, $ny)) $da = 28;
-            $next = new DateTime(sprintf('%04d-%02d-%02d', $ny, $mo, $da));
+        $solar = trim((string)($c['bday'] ?? ''));
+        $type = ($r['bday_type'] ?? 'solar') === 'lunar' ? 'lunar' : 'solar';
+        $lunar = trim((string)($r['lunar_bday'] ?? ''));
+        if ($type === 'lunar') {
+            if ($lunar === '') continue;
+        } else {
+            if ($solar === '') continue;
         }
-        // Use epoch difference — DateInterval->days is the day remainder of a
-        // multi-month span (e.g. 351 days can come back as 16), which is wrong.
-        $diff = (int)round(($next->getTimestamp() - $today->getTimestamp()) / 86400);
-        if ($diff > $days) continue;
+        $birthYear = preg_match('/(\d{4})-/', $solar, $ym) ? (int)$ym[1] : null;
         $items[] = [
             'id'    => (int)($r['card_id'] ?? 0),
             'uid'   => $r['uid'],
             'name'  => $r['name'],
-            'date'  => $mo . '-' . $da,
-            'days'  => $diff,
-            'age'   => preg_match('/(\d{4})-/', $bday, $ym) ? ((int)$next->format('Y') - (int)$ym[1]) : null,
+            'type'  => $type,
+            'solar' => $solar,
+            'lunar' => $lunar,
+            'birthYear' => $birthYear,
         ];
     }
-    usort($items, fn($a, $b) => $a['days'] <=> $b['days'] ?: strcmp($a['name'], $b['name']));
     json_out(['items' => $items]);
 }
 
@@ -245,6 +236,8 @@ if ($action === 'get') {
     // c['note'] stays as vCard NOTE (syncs to phone); meta note is private
     $c['note_meta'] = $m['note'] ?? '';
     $c['note_blocks'] = decode_notes($m['note_blocks'] ?? null, $m['note'] ?? null);
+    $c['bday_type']  = $m['bday_type'] ?? 'solar';
+    $c['lunar_bday'] = $m['lunar_bday'] ?? '';
 
     $st = db()->prepare('SELECT i.*, u.displayname AS author FROM interactions i JOIN users u ON u.id=i.author_id WHERE i.uid=? ORDER BY i.happened_at DESC');
     $st->execute([$c['uid']]);
@@ -286,13 +279,32 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
     $os->execute([$uid]);
     if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
-    if ($noteBlocks === null) {
-        // partial update (e.g. star toggle only) — keep existing note/note_blocks
+    // Lunar birthday lives in contact_meta (NOT in vCard BDAY) so phone sync is untouched.
+    $hasBday = array_key_exists('bday_type', $in);
+    $bdayType = in_array($in['bday_type'] ?? '', ['solar', 'lunar'], true) ? $in['bday_type'] : 'solar';
+    $lunarBday = trim((string)($in['lunar_bday'] ?? ''));
+    if ($lunarBday !== '' && !preg_match('/^\d{1,2}-\d{1,2}$/', $lunarBday)) $lunarBday = '';
+    if ($noteBlocks === null && !$hasBday) {
+        // partial update (e.g. star toggle only) — keep existing note/note_blocks/bday
         $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE starred=VALUES(starred)');
         $st->execute([$uid, $u['id'], $vis, $star]);
     } else {
-        $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred, note, note_blocks) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE visibility=VALUES(visibility), starred=VALUES(starred), note=VALUES(note), note_blocks=VALUES(note_blocks)');
-        $st->execute([$uid, $u['id'], $vis, $star, $note, $noteBlocks]);
+        $cols = 'uid, owner_id, visibility, starred';
+        $vals = '?,?,?,?';
+        $params = [$uid, $u['id'], $vis, $star];
+        $upd = ['visibility=VALUES(visibility)', 'starred=VALUES(starred)'];
+        if ($noteBlocks !== null) {
+            $cols .= ', note, note_blocks'; $vals .= ',?,?';
+            $params[] = $note; $params[] = $noteBlocks;
+            $upd[] = 'note=VALUES(note)'; $upd[] = 'note_blocks=VALUES(note_blocks)';
+        }
+        if ($hasBday) {
+            $cols .= ', bday_type, lunar_bday'; $vals .= ',?,?';
+            $params[] = $bdayType; $params[] = $lunarBday ?: null;
+            $upd[] = 'bday_type=VALUES(bday_type)'; $upd[] = 'lunar_bday=VALUES(lunar_bday)';
+        }
+        $st = db()->prepare("INSERT INTO contact_meta ($cols) VALUES ($vals) ON DUPLICATE KEY UPDATE " . implode(', ', $upd));
+        $st->execute($params);
     }
     mirror_update_meta($uid); // keep list mirror in sync immediately
     // Star is web-only: OPPO/DAVx5 don't carry star state in vCard, so we do

@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-19（续 20）
+
+### 农历生日 + 日历农历显示
+
+- 新增农历支持。引入 `assets/lunar.js`（lunar-javascript 1.7.7，435KB，UMD 自托管不用CDN），暴露 Solar/Lunar 全局。
+- **农历生日**：contact_meta 新增 `bday_type`(solar/lunar) + `lunar_bday`(VARCHAR20) 字段（schema.sql 同步更新）。不动 vCard BDAY，保住手机通讯录同步。编辑表单加「新历/农历」切换，农历输入 月-日（闰月写 06-15闰）。保存时在 submitEdit 成功后追加 meta 保存。详情页按 type 显示「农历八月十五」或「生日 YYYY-MM-DD · 新历」。
+- **生日提醒纳入农历**：birthdays API 改为返回所有有生日者的原始数据(type/solar/lunar/birthYear)；前端 nextBirthday() 用 lunar.js 把农历转公历（Lunar.fromYmd，闰月负数月、不存在则回退普通月），算未来30天。Node 实测冬月十一=今天、八月十五=2027-09-15、闰六月十五=2027-07-18 均正确。
+- **日历农历显示**：renderCalendar 每格加 lunarCellLabel（节日>节气>初一显示月名>农历日），CSS 淡化，节日红/节气绿。
+- 端到端测试：meta 保存农历→get 回读→birthdays API 返回，全通过；测试数据已清理。
+
 ## 2026-12-19（续 19）
 
 ### 详情页头像复用缓存 + 顶部照片横幅渐变

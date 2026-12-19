@@ -154,6 +154,7 @@ $logged = !empty($_SESSION['uid']);
 
 <div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<script src="assets/lunar.js?v=<?= filemtime(__DIR__ . '/assets/lunar.js') ?>"></script>
 <script src="assets/app.js?v=<?= filemtime(__DIR__ . '/assets/app.js') ?>"></script>
 </body>
 </html>
