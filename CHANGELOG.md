@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-19（续 23）
+
+### 本地内存索引搜索（渐进增强，不影响现有体验）
+
+- 用户诉求：搜索要Everything式瞬时，但不能影响当前体验。方案=渐进增强：现有20条/页服务器流程完全不动，后台空闲拉一份轻量索引，索引没好/失败自动回退服务器。
+- 后端新增 `action=index`：返回全部1651条精简字段(id/uid/name/org/title/tel全部电话/categories/starred/visibility/has_photo/last_contact)，gzip后84.5KB。
+- 前端：buildIndex()在boot首屏后requestIdleCallback后台拉取；renderFromIndex()本地过滤(name/org/title/电话/分类)+排序+分页，复用renderGrid()；搜索debounce索引ready时60ms否则250ms；invalidateIndex()在数据增删改/星标后失效并后台重建。starred/birthday栏搜索时不重绘(方案③)。
+- 一致性验证：5个查询(梁/138/张/阿里巴巴/0571)本地与服务器结果完全一致。关键修复：初版只索引first_phone导致电话搜索漏结果，改用full_json的phones数组后一致。
+- 用户之前提的"一边跑20个一边后台全索引"思路被采纳。
+
 ## 2026-12-19（续 22）
 
 ### 消除双重下载：get 不再返回 base64 照片

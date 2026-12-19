@@ -185,6 +185,11 @@
     // PWA start_url / deep link: ?tab=calendar etc.
     const startTab = new URLSearchParams(location.search).get('tab');
     if (startTab) switchTab(startTab);
+    // Build the local search index in the background, after first paint.
+    // Never blocks the UI; if it fails, search keeps using the server.
+    const kick = () => setTimeout(buildIndex, 300);
+    if (window.requestIdleCallback) requestIdleCallback(kick, { timeout: 2000 });
+    else kick();
   }
 
   let currentTab = 'contacts';
@@ -226,7 +231,11 @@
       scope = b.dataset.scope; prefs.scope = scope; savePrefs(); page = 1; loadContacts();
     });
     let timer;
-    $('#searchInput').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { page = 1; loadContacts(); }, 250); });
+    $('#searchInput').addEventListener('input', () => {
+      clearTimeout(timer);
+      const delay = indexReady ? 60 : 250; // local index is instant; server path keeps its debounce
+      timer = setTimeout(() => { page = 1; loadContacts(); }, delay);
+    });
     $('#catBar').addEventListener('click', e => {
       const c = e.target.closest('.cat-chip'); if (!c) return;
       catFilter = (catFilter === c.dataset.cat) ? '' : c.dataset.cat;
@@ -327,40 +336,81 @@
     });
   }
 
-  async function loadContacts() {
-    const q = $('#searchInput').value.trim();
-    const { ok, data } = await api(`contacts.php?action=list&q=${encodeURIComponent(q)}&cat=${encodeURIComponent(catFilter)}&scope=${scope}&sort=${prefs.sort}&page=${page}&pageSize=${pageSize}`);
-    if (!ok) return;
-    contacts = data.contacts;                 // only the current page — tiny payload
-    const total = data.total;
-    const pages = data.pages || Math.max(1, Math.ceil(total / pageSize));
-    // category bar with quick tags pinned (counts reflect ALL matches, not just this page)
-    const cats = Object.entries(data.categories).slice(0, 20);
-    $('#catBar').innerHTML =
-      `<span class="cat-label">快捷</span>` +
-      QUICK_TAGS.map(t => `<button class="cat-chip quick ${catFilter === t ? 'active' : ''}" data-cat="${esc(t)}">${esc(t)}</button>`).join('') +
-      (cats.length ? `<span class="cat-label">已有</span>` + cats.map(([n, c]) => `<button class="cat-chip ${catFilter === n ? 'active' : ''}" data-cat="${esc(n)}">${esc(n)} ${c}</button>`).join('') : '');
+  // ---- Local search index (progressive enhancement) ----
+  // Loaded silently in the background after first paint. Until it's ready,
+  // search uses the original server-side path. If loading fails, we just keep
+  // using the server — the UI never depends on the index being available.
+  let localIndex = [];
+  let indexReady = false;
+  let indexLoading = false;
+  function matchText(c) {
+    if (!c._m) c._m = [c.name, c.org, c.title, c.lastName, c.firstName,
+      ...(c.tel || []).map(t => t.number), ...(c.categories || [])].filter(Boolean).join(' ').toLowerCase();
+    return c._m;
+  }
+  function buildIndex() {
+    if (indexLoading || indexReady) return;
+    indexLoading = true;
+    api('contacts.php?action=index').then(r => {
+      if (r && r.ok && r.data && Array.isArray(r.data.items)) {
+        localIndex = r.data.items;
+        indexReady = true;
+      }
+    }).catch(() => {}).finally(() => { indexLoading = false; });
+  }
+  function renderFromIndex() {
+    const q = $('#searchInput').value.trim().toLowerCase();
+    let list = localIndex.filter(c => {
+      if (scope === 'shared' && c.visibility !== 'shared') return false;
+      if (scope === 'starred' && !c.starred) return false;
+      if (catFilter && !(c.categories || []).includes(catFilter)) return false;
+      if (q && matchText(c).indexOf(q) === -1) return false;
+      return true;
+    });
+    // sort
+    if (prefs.sort === 'name') list = list.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
+    else if (prefs.sort === 'recent') list = list.slice().sort((a, b) => (b.last_contact || '').localeCompare(a.last_contact || ''));
+    // category counts from the filtered (pre-category) set for the bar
+    const cats = {};
+    localIndex.filter(c => !q || matchText(c).indexOf(q) !== -1).forEach(c => {
+      (c.categories || []).forEach(x => { cats[x] = (cats[x] || 0) + 1; });
+    });
+    const top = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 20);
+    const total = list.length;
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    if (page > pages) page = pages;
+    const shown = list.slice((page - 1) * pageSize, page * pageSize);
+    renderGrid(shown, total, pages, top, false); // don't refetch star/birthday on search
+  }
+  function invalidateIndex() {
+    indexReady = false; localIndex = [];
+    // quietly rebuild in the background so local search stays available
+    setTimeout(buildIndex, 300);
+  }
 
-    if (page > pages) { page = pages; return loadContacts(); } // clamp & refetch
+  // Render one page of contact cards. Shared by server-side and local-index paths.
+  function renderGrid(shown, total, pages, cats, refreshSide = true) {
+    contacts = shown;
     const start = (page - 1) * pageSize;
-    const shown = contacts;
     $('#resultCount').textContent = `${total} 位 · 第 ${page}/${pages} 页`;
     $('#pageInfo').textContent = `${total ? start + 1 : 0}–${Math.min(start + pageSize, total)} / ${total}`;
     $('#prevPage').disabled = page <= 1;
     $('#nextPage').disabled = page >= pages;
-
+    $('#catBar').innerHTML =
+      `<span class="cat-label">快捷</span>` +
+      QUICK_TAGS.map(t => `<button class="cat-chip quick ${catFilter === t ? 'active' : ''}" data-cat="${esc(t)}">${esc(t)}</button>`).join('') +
+      (cats.length ? `<span class="cat-label">已有</span>` + cats.map(([n, c]) => `<button class="cat-chip ${catFilter === n ? 'active' : ''}" data-cat="${esc(n)}">${esc(n)} ${c}</button>`).join('') : '');
     const grid = $('#contactGrid');
     if (!total) { grid.innerHTML = '<div class="empty">没有匹配的联系人</div>'; return; }
     grid.innerHTML = shown.map(c => {
       const tel = c.tel[0]?.number || '';
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
-      const star = ''; // starred cards use the 3D star emblem instead of a text badge
       const starCrown = c.starred ? `<div class="cc-crown">${starSvg('card' + c.id)}</div>` : '';
       const photo = c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
       return `<div class="contact-card ${c.starred ? 'is-star' : ''}" data-id="${c.id}" data-uid="${esc(c.uid)}">
         ${photo}
         <div class="cc-shade"></div>
-        <div class="cc-badges">${star}${vis}</div>
+        <div class="cc-badges">${vis}</div>
         ${starCrown}
         <div class="cc-body">
           <div class="cc-head"><div class="cc-avatar">${esc(initial(c.name))}</div><div class="cc-id"><div class="cc-name">${esc(c.name)}</div><div class="cc-org">${esc(c.org || c.title || '')}</div></div></div>
@@ -371,9 +421,20 @@
       </div>`;
     }).join('');
     $$('.contact-card').forEach(el => el.addEventListener('click', () => openContact(+el.dataset.id)));
-    $$('#catBar .cat-chip').forEach(x => x.classList.toggle('active', x.dataset.cat === catFilter));
-    loadStarBar();
-    loadBirthdays();
+    if (refreshSide) { loadStarBar(); loadBirthdays(); }
+  }
+
+  async function loadContacts() {
+    // If the local index is ready, search/filter entirely in-browser (zero network).
+    if (indexReady) { renderFromIndex(); return; }
+    const q = $('#searchInput').value.trim();
+    const { ok, data } = await api(`contacts.php?action=list&q=${encodeURIComponent(q)}&cat=${encodeURIComponent(catFilter)}&scope=${scope}&sort=${prefs.sort}&page=${page}&pageSize=${pageSize}`);
+    if (!ok) return;
+    const total = data.total;
+    const pages = data.pages || Math.max(1, Math.ceil(total / pageSize));
+    const cats = Object.entries(data.categories).slice(0, 20);
+    if (page > pages) { page = pages; return loadContacts(); }
+    renderGrid(data.contacts, total, pages, cats, true);
   }
 
   // ---------- drawer / detail ----------
@@ -720,7 +781,7 @@
         st.dataset.star = next;
         st.classList.toggle('on', !!next);
         st.lastChild.textContent = next ? ' 已星标 · 点击取消' : ' 设为星标（置顶首页）';
-        toast(next ? '已加星标，首页置顶' : '已取消星标');
+        invalidateIndex(); toast(next ? '已加星标，首页置顶' : '已取消星标');
         loadStarBar();
       }
     };
@@ -861,6 +922,7 @@
         uid: c.uid, bday_type: bdayType,
         lunar_bday: f.elements['lunar_bday']?.value || '',
       });
+      invalidateIndex();
       toast('已保存');
       const bigWasOpen = $('#modalBox')?.classList.contains('modal-edit');
       await openContact(c.id, true);
@@ -925,7 +987,7 @@
     const toggleStar = async (btn) => {
       const next = btn.dataset.star === '1' ? 0 : 1;
       const r = await post('contacts.php?action=meta', { uid: c.uid, starred: next });
-      if (r.ok) { toast(next ? '已加星标' : '已取消星标'); openContact(c.id, true); loadContacts(); }
+      if (r.ok) { invalidateIndex(); toast(next ? '已加星标' : '已取消星标'); openContact(c.id, true); loadContacts(); }
     };
     if ($('#heroStar')) $('#heroStar').onclick = () => toggleStar($('#heroStar'));
     $$('.vis-btn.star-toggle').forEach(b => b.onclick = () => toggleStar(b));
@@ -976,7 +1038,7 @@
     $$('.log-del').forEach(a => a.onclick = async e => {
       e.preventDefault();
       const r = await del('data.php?action=interactions', { id: +a.dataset.id });
-      if (r.ok) { toast('已删除'); openContact(c.id, true); }
+      if (r.ok) { invalidateIndex(); toast('已删除'); openContact(c.id, true); }
     });
     $('#photoInput').onchange = e => {
       const file = e.target.files[0]; if (!file) return;
@@ -1523,6 +1585,7 @@
       });
       if (r.ok && r.data.ok) {
         $('#modalMask').hidden = true;
+        invalidateIndex();
         toast('联系人已创建');
         loadContacts();
         setTimeout(() => openContact(r.data.id), 300);
@@ -1536,7 +1599,7 @@
     post('contacts_crud.php?action=delete', { id: c.id }).then(r => {
       if (r.ok && r.data.ok) {
         closeDrawerSilent();
-        toast('已移入沉淀联系人池');
+        invalidateIndex(); toast('已移入沉淀联系人池');
         loadContacts();
       } else toast((r.data && r.data.error) || '删除失败');
     });
@@ -1569,7 +1632,7 @@
           const mr = await post('contacts_crud.php?action=merge', { target_id: c.id, source_id: +radio.value });
           if (mr.ok && mr.data.ok) {
             $('#modalMask').hidden = true;
-            toast('合并完成');
+            invalidateIndex(); toast('合并完成');
             closeDrawerSilent();
             loadContacts();
           } else toast((mr.data && mr.data.error) || '合并失败');

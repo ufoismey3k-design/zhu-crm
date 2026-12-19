@@ -29,6 +29,35 @@ function decode_notes(?string $raw, ?string $legacy = null): array {
     return [['label' => '备注', 'text' => $legacy]];
 }
 
+// GET index: slim full list for client-side instant search. Loaded once in the
+// background; contains only fields needed to filter and render a card.
+if ($action === 'index') {
+    $rows = db()->prepare('SELECT i.card_id, i.uid, i.name, i.org, i.title, i.first_phone,
+                                  i.categories, i.starred, i.visibility, i.owner_id, i.full_json,
+                                  (SELECT MAX(x.happened_at) FROM interactions x WHERE x.uid=i.uid) AS last_contact
+                           FROM contacts_index i WHERE i.owner_id=? ORDER BY i.card_id');
+    $rows->execute([(int)$u['id']]);
+    $items = [];
+    foreach ($rows as $r) {
+        $c = json_decode((string)$r['full_json'], true);
+        $cats = array_values(array_filter(explode(',', (string)$r['categories']), 'strlen'));
+        $items[] = [
+            'id'    => (int)($r['card_id'] ?? 0),
+            'uid'   => $r['uid'],
+            'name'  => $r['name'],
+            'org'   => $r['org'],
+            'title' => $r['title'],
+            'tel'   => $c['phones'] ?? [],
+            'categories' => $cats,
+            'starred'    => (int)$r['starred'],
+            'visibility' => $r['visibility'],
+            'has_photo'  => !empty($c['photo']) ? 1 : 0,
+            'last_contact' => $r['last_contact'] ?: '',
+        ];
+    }
+    json_out(['items' => $items, 'v' => count($items) . '-' . (int)($u['id'] ?? 0)]);
+}
+
 // GET list: read from contacts_index mirror (fast) — Baikal vCards are synced in background.
 // Server-side pagination: pass page & pageSize to receive only one slice (tiny payload).
 // Backward compatible: no page param => full list (old contract).
