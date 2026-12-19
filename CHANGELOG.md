@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 16）
+
+### 手机返回手势：关抽屉而非退出页面
+
+- 现象：手机点开联系人看详情，用返回手势直接退出整个页面。
+- 根因：详情页抽屉没接入浏览器历史栈。
+- 修复：openDrawer 时 history.pushState({crmDrawer:1})；监听 popstate，抽屉开着时 attemptLeave(hardCloseDrawer) 关闭而非退出；点X/遮罩关闭时 history.back() 弹栈(suppressPop 防递归)；新增 closeDrawerSilent 用于4处跳转/删除场景(关抽屉并弹栈)。hardCloseDrawer 重置 drawerPushed。
+- 验证：Node 模拟状态机 5 场景全通过(打开→返回关抽屉、点X、编辑态返回、跳转关闭、未开抽屉返回退出)。浏览器工具因代理问题未实测。
+
 ## 2026-12-19（续 15）
 
 ### 共享联系人卡片复用首页样式

@@ -84,7 +84,18 @@
   let synced = false;
   const markDirty = () => { dirty = true; synced = false; };
   const clearDirty = () => { dirty = false; };
-  function hardCloseDrawer() { $('#drawerMask').hidden = true; $('#drawer').hidden = true; }
+  function hardCloseDrawer() {
+    $('#drawerMask').hidden = true; $('#drawer').hidden = true;
+    drawerPushed = false;
+  }
+  // Close without a confirmation prompt (used when navigating away from the
+  // detail to another feature). Unwind our history entry if we pushed one.
+  function closeDrawerSilent() {
+    if (!isDrawerOpen()) return;
+    const had = drawerPushed;
+    hardCloseDrawer(); // resets drawerPushed
+    if (had) history.back(); // popstate sees a closed drawer -> no-op
+  }
 
   // Called by every "leave" action (close drawer / cancel edit). Pure viewing never prompts.
   function attemptLeave(doLeave) {
@@ -289,8 +300,41 @@
   }
 
   // ---------- drawer / detail ----------
-  function openDrawer() { $('#drawerMask').hidden = false; $('#drawer').hidden = false; }
-  function closeDrawer() { attemptLeave(hardCloseDrawer); }
+  // History integration so the Android back gesture closes the drawer instead
+  // of leaving the whole app. Only one drawer state is pushed at a time.
+  let drawerPushed = false;
+  let suppressPop = false;
+  function isDrawerOpen() { return $('#drawer') && !$('#drawer').hidden; }
+  function openDrawer() {
+    if (isDrawerOpen()) return;
+    $('#drawerMask').hidden = false; $('#drawer').hidden = false;
+    if (!drawerPushed) {
+      history.pushState({ crmDrawer: 1 }, '');
+      drawerPushed = true;
+    }
+  }
+  function closeDrawer() {
+    if (!isDrawerOpen()) return;
+    attemptLeave(() => {
+      if (drawerPushed) {
+        // Let the back gesture / history unwind naturally. Set a guard so the
+        // resulting popstate doesn't try to close an already-closing drawer.
+        suppressPop = true;
+        drawerPushed = false;
+        history.back();
+      } else {
+        hardCloseDrawer();
+      }
+    });
+  }
+  // Called by every "leave" action (close drawer / cancel edit). Pure viewing never prompts.
+  window.addEventListener('popstate', () => {
+    if (suppressPop) { suppressPop = false; hardCloseDrawer(); return; }
+    if (isDrawerOpen()) {
+      drawerPushed = false;
+      attemptLeave(hardCloseDrawer);
+    }
+  });
   // reset per-contact guard state whenever a new detail is shown
   function resetGuard() { dirty = false; synced = false; }
   $('#drawerClose').addEventListener('click', closeDrawer);
@@ -323,7 +367,7 @@
     if (big) big.innerHTML = html;
     const bind = scope => $$(scope + ' .ce-contact-event').forEach(el => el.onclick = () => {
       $('#modalMask').hidden = true;
-      $('#drawerMask') && ($('#drawerMask').hidden = true);
+      closeDrawerSilent();
       switchTab('calendar');
       setTimeout(() => {
         const ev = (typeof calEvents !== 'undefined' ? calEvents : []).find(x => x.id === +el.dataset.id);
@@ -745,7 +789,7 @@
     if ($('#mergeBtn')) $('#mergeBtn').onclick = openMergeContact;
     if ($('#shareBtn')) $('#shareBtn').onclick = shareCurrentContact;
     if ($('#addContactEvent')) $('#addContactEvent').onclick = () => {
-      $('#drawerMask') && ($('#drawerMask').hidden = true);
+      closeDrawerSilent();
       switchTab('calendar');
       setTimeout(() => eventModal(null, c.uid), 150);
     };
@@ -1370,7 +1414,7 @@
     if (!confirm(`确定删除「${c.name}」吗？\n\n会从通讯录和你的手机移除，但会先存入沉淀联系人池，站长可恢复。`)) return;
     post('contacts_crud.php?action=delete', { id: c.id }).then(r => {
       if (r.ok && r.data.ok) {
-        $('#drawerMask') && ($('#drawerMask').hidden = true);
+        closeDrawerSilent();
         toast('已移入沉淀联系人池');
         loadContacts();
       } else toast((r.data && r.data.error) || '删除失败');
@@ -1405,7 +1449,7 @@
           if (mr.ok && mr.data.ok) {
             $('#modalMask').hidden = true;
             toast('合并完成');
-            $('#drawerMask') && ($('#drawerMask').hidden = true);
+            closeDrawerSilent();
             loadContacts();
           } else toast((mr.data && mr.data.error) || '合并失败');
         });
