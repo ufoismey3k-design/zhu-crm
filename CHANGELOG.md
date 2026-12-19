@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 14）
+
+### 修复日程关联联系人显示 uid 前8位
+
+- 现象：从详情页点「为 TA 建日程」，关联联系人 chip 显示 `98befe15`（uid 前8位）而非名字。
+- 根因：`eventModal` 的 `calNames` 只在 loadCalendar 时从"本月已有日程"收集 uid→name；从详情页新传进来的 uid 若本月没出现在任何日程里，映射缺失，退化成 `u.slice(0,8)`。
+- 修复：新增 `contacts.php?action=names&uids=...` 轻量查询；eventModal 开头对 calNames 缺失的 uid 异步补全再渲染 nameList。
+- 实测：完整 uid 查 names API 正确返回「新测试人手动加的」；截断 uid 查为空（符合预期，代码里用的是完整 uid）。
+
 ## 2026-12-19（续 13）
 
 ### 详情页与星标栏精修

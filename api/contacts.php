@@ -171,6 +171,20 @@ if ($action === 'birthdays') {
     json_out(['items' => $items]);
 }
 
+// GET uid -> name lookup for a set of uids (tiny payload)
+if ($action === 'names') {
+    $raw = trim((string)($_GET['uids'] ?? ''));
+    $uids = array_values(array_filter(explode(',', $raw), fn($x) => $x !== ''));
+    $names = [];
+    if ($uids) {
+        $in = implode(',', array_fill(0, count($uids), '?'));
+        $st = db()->prepare("SELECT uid, name FROM contacts_index WHERE owner_id=? AND uid IN ($in)");
+        $st->execute(array_merge([(int)$u['id']], $uids));
+        foreach ($st as $r) $names[$r['uid']] = $r['name'];
+    }
+    json_out(['names' => $names]);
+}
+
 // GET quick search — tiny payload for autocomplete (uid/name/org/phone only)
 if ($action === 'qs') {
     $q = trim($_GET['q'] ?? '');

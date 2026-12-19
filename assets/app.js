@@ -1710,6 +1710,15 @@
     const start = ev ? ev.starts_at : calSelected + ' 09:00';
     const end = ev ? ev.ends_at : calSelected + ' 10:00';
     const uids = isEdit ? (ev.contact_uids || '').split(',').filter(Boolean) : (preUid ? [preUid] : []);
+    // Fill names for any uid the calendar cache doesn't know (e.g. "为 TA 建日程"
+    // from a detail page — that contact may not appear in any event this month).
+    const missing = uids.filter(u => !calNames[u]);
+    if (missing.length) {
+      try {
+        const r = await api('contacts.php?action=names&uids=' + encodeURIComponent(missing.join(',')));
+        if (r.ok && r.data && r.data.names) Object.assign(calNames, r.data.names);
+      } catch(e) {}
+    }
     const nameList = uids.map(u => ({ uid: u, name: calNames[u] || u.slice(0, 8) }));
     let evStartTime = start.slice(11, 16), evEndTime = end.slice(11, 16);
     let evAllDay = isEdit ? !!ev.all_day : false;
