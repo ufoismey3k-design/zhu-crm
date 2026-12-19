@@ -47,10 +47,19 @@ if ($action === 'list') {
     }
 
     // Mirror is authoritative for list. Join contact_meta only for owner_id.
-    $sort = (($_GET['sort'] ?? 'card') === 'name') ? 'i.name' : 'i.card_id';
+    $sortParam = $_GET['sort'] ?? 'card';
+    $sortRecent = ($sortParam === 'recent');
+    if ($sortRecent) {
+        // Sort by most recent interaction; contacts with no interaction sink to the end.
+        $sort = 'last_contact DESC, i.card_id ASC';
+        $selectExtra = ', (SELECT MAX(x.happened_at) FROM interactions x WHERE x.uid=i.uid) AS last_contact';
+    } else {
+        $sort = ($sortParam === 'name') ? 'i.name' : 'i.card_id';
+        $selectExtra = '';
+    }
     // STRICT per-user isolation: only this owner's contacts are ever listed.
     $rows = db()->prepare(
-        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, i.owner_id
+        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, i.owner_id' . $selectExtra . '
          FROM contacts_index i
          WHERE i.owner_id = ?
          ORDER BY ' . $sort
@@ -76,6 +85,7 @@ if ($action === 'list') {
         $c['starred']    = (int)$r['starred'];
         $c['note']       = $r['note_meta'] ?? ''; // list contract: note = private CRM memo
         $c['owner_name'] = $ownerNames[$c['owner_id']] ?? '';
+        if (array_key_exists('last_contact', $r)) $c['last_contact'] = $r['last_contact'] ?: '';
         unset($c['photo']); // never ship base64 photos in list payload (detail/get still has it)
         $matched[] = $c;
         foreach ($c['categories'] ?? [] as $x) $cats[$x] = ($cats[$x] ?? 0) + 1;
@@ -115,6 +125,49 @@ if ($action === 'starred') {
             'tel'  => $r['first_phone'],
         ];
     }
+    json_out(['items' => $items]);
+}
+
+// GET upcoming birthdays (next 30 days) from vCard BDAY fields
+if ($action === 'birthdays') {
+    $days = max(1, min(90, (int)($_GET['days'] ?? 30)));
+    $st = db()->prepare('SELECT card_id, uid, name, full_json FROM contacts_index WHERE owner_id=?');
+    $st->execute([(int)$u['id']]);
+    $items = [];
+    $today = new DateTime('today');
+    foreach ($st as $r) {
+        $c = json_decode((string)$r['full_json'], true);
+        $bday = trim((string)($c['bday'] ?? ''));
+        if ($bday === '') continue;
+        // Accept YYYY-MM-DD, --MM-DD, MM-DD
+        if (preg_match('/(\d{4})-(\d{2})-(\d{2})/', $bday, $m)) { $mo = (int)$m[2]; $da = (int)$m[3]; }
+        elseif (preg_match('/(\d{2})-(\d{2})/', $bday, $m)) { $mo = (int)$m[1]; $da = (int)$m[2]; }
+        else continue;
+        if ($mo < 1 || $mo > 12 || $da < 1 || $da > 31) continue;
+        $year = (int)$today->format('Y');
+        // handle Feb 29 on non-leap years
+        if ($mo === 2 && $da === 29 && !checkdate(2, 29, $year)) $da = 28;
+        if (!checkdate($mo, $da, $year)) continue;
+        $next = new DateTime(sprintf('%04d-%02d-%02d', $year, $mo, $da));
+        if ($next < $today) {
+            $ny = $year + 1;
+            if ($mo === 2 && $da === 29 && !checkdate(2, 29, $ny)) $da = 28;
+            $next = new DateTime(sprintf('%04d-%02d-%02d', $ny, $mo, $da));
+        }
+        // Use epoch difference — DateInterval->days is the day remainder of a
+        // multi-month span (e.g. 351 days can come back as 16), which is wrong.
+        $diff = (int)round(($next->getTimestamp() - $today->getTimestamp()) / 86400);
+        if ($diff > $days) continue;
+        $items[] = [
+            'id'    => (int)($r['card_id'] ?? 0),
+            'uid'   => $r['uid'],
+            'name'  => $r['name'],
+            'date'  => $mo . '-' . $da,
+            'days'  => $diff,
+            'age'   => preg_match('/(\d{4})-/', $bday, $ym) ? ((int)$next->format('Y') - (int)$ym[1]) : null,
+        ];
+    }
+    usort($items, fn($a, $b) => $a['days'] <=> $b['days'] ?: strcmp($a['name'], $b['name']));
     json_out(['items' => $items]);
 }
 

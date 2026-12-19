@@ -50,6 +50,17 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const initial = (name) => (name || '?').trim().charAt(0);
   const photoUrl = (uid, v = '') => `api/photo.php?action=raw&uid=${encodeURIComponent(uid)}${v ? '&v=' + v : ''}`;
+  const relTime = (s) => {
+    if (!s) return '';
+    const d = new Date(String(s).replace(' ', 'T'));
+    if (isNaN(d.getTime())) return '';
+    const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+    if (days <= 0) return '今天联系';
+    if (days === 1) return '昨天联系';
+    if (days < 30) return days + ' 天前联系';
+    if (days < 365) return Math.floor(days / 30) + ' 个月前联系';
+    return Math.floor(days / 365) + ' 年前联系';
+  };
 
   // ---------- unsaved-changes guard ----------
   // dirty  = current drawer has edits not yet written to the address book
@@ -168,6 +179,25 @@
     $('#nextPage').addEventListener('click', () => { page++; loadContacts(); });
   }
 
+  async function loadBirthdays() {
+    const bar = $('#birthBar');
+    if (!bar) return;
+    const r = await api('contacts.php?action=birthdays&days=30');
+    const items = (r.data && r.data.items) || [];
+    if (!items.length) {
+      bar.innerHTML = '<div class="birth-empty">未来 30 天没有生日</div>';
+      return;
+    }
+    bar.innerHTML = `<div class="birth-title">🎂 即将到来的生日</div><div class="birth-chips">` +
+      items.map(b => {
+        const when = b.days === 0 ? '今天' : b.days === 1 ? '明天' : b.days + ' 天后';
+        return `<button class="birth-chip ${b.days <= 3 ? 'soon' : ''}" data-id="${b.id}" title="${esc(b.name)} 生日 ${esc(b.date)}">${esc(b.name)} <span class="birth-when">${when}</span></button>`;
+      }).join('') + '</div>';
+    $$('#birthBar .birth-chip').forEach(b => b.onclick = () => {
+      if (b.dataset.id) openContact(+b.dataset.id);
+    });
+  }
+
   async function loadStarBar() {
     const bar = $('#starBar');
     if (!bar) return;
@@ -237,6 +267,7 @@
         <div class="cc-body">
           <div class="cc-head"><div class="cc-avatar">${esc(initial(c.name))}</div><div class="cc-id"><div class="cc-name">${esc(c.name)}</div><div class="cc-org">${esc(c.org || c.title || '')}</div></div></div>
           <div class="cc-tel">${esc(tel)}</div>
+          ${prefs.sort === 'recent' && c.last_contact ? `<div class="cc-last">${esc(relTime(c.last_contact))}</div>` : ''}
           ${c.categories.length ? `<div class="cc-tags">${c.categories.slice(0, 3).map(t => `<span class="cc-tag">${esc(t)}</span>`).join('')}</div>` : ''}
         </div>
       </div>`;
@@ -244,6 +275,7 @@
     $$('.contact-card').forEach(el => el.addEventListener('click', () => openContact(+el.dataset.id)));
     $$('#catBar .cat-chip').forEach(x => x.classList.toggle('active', x.dataset.cat === catFilter));
     loadStarBar();
+    loadBirthdays();
   }
 
   // ---------- drawer / detail ----------
@@ -1359,7 +1391,7 @@
     if (tab === 'basic') return `
       <p class="muted" style="margin-bottom:12px">改动即时生效，会自动记住你的选择</p>
       <label class="field"><span>每页显示</span><select id="setPageSize">${[10,20,50,100,200].map(n => `<option value="${n}" ${prefs.pageSize==n?'selected':''}>${n} 位</option>`).join('')}</select></label>
-      <label class="field"><span>联系人排序</span><select id="setSort"><option value="card" ${prefs.sort==='card'?'selected':''}>按导入顺序</option><option value="name" ${prefs.sort==='name'?'selected':''}>按姓名</option></select></label>
+      <label class="field"><span>联系人排序</span><select id="setSort"><option value="card" ${prefs.sort==='card'?'selected':''}>按导入顺序</option><option value="name" ${prefs.sort==='name'?'selected':''}>按姓名</option><option value="recent" ${prefs.sort==='recent'?'selected':''}>按最近联系（久未联系沉底）</option></select></label>
       <label class="field"><span>默认查看范围</span><select id="setScope"><option value="all" ${prefs.scope==='all'?'selected':''}>全部</option><option value="shared" ${prefs.scope==='shared'?'selected':''}>公客</option><option value="mine" ${prefs.scope==='mine'?'selected':''}>私客</option><option value="starred" ${prefs.scope==='starred'?'selected':''}>星标</option></select></label>
       <label class="field"><span>列表密度</span><select id="setDensity"><option value="comfy" ${prefs.density==='comfy'?'selected':''}>舒适</option><option value="dense" ${prefs.density==='dense'?'selected':''}>紧凑（一屏看更多）</option></select></label>
       <label class="field"><span>头像形状</span><select id="setAvatar"><option value="round" ${prefs.avatar==='round'?'selected':''}>圆形</option><option value="square" ${prefs.avatar==='square'?'selected':''}>圆角方形</option></select></label>

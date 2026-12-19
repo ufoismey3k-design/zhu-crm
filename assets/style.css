@@ -464,3 +464,14 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .star-chip:hover{background:rgba(212,175,55,.25)}
 .star-empty{font-size:12px;color:var(--muted);text-align:center;padding:4px}
 .star-toggle{width:100%;margin-bottom:14px;text-align:left}
+
+/* ===== Upcoming birthdays bar ===== */
+.birth-bar{margin:6px 0 12px}
+.birth-title{font-size:11px;color:var(--gold2);letter-spacing:1px;margin-bottom:8px}
+.birth-chips{display:flex;flex-wrap:wrap;gap:8px}
+.birth-chip{padding:7px 13px;border-radius:18px;background:rgba(212,175,55,.08);border:1px solid var(--line);color:var(--txt);font-size:13px;cursor:pointer;transition:.2s}
+.birth-chip:hover{border-color:var(--gold-dim);background:rgba(212,175,55,.16)}
+.birth-chip.soon{background:rgba(212,175,55,.2);border-color:var(--gold);color:var(--gold2)}
+.birth-when{font-size:11px;color:var(--muted);margin-left:4px}
+.birth-empty{font-size:12px;color:var(--muted);padding:4px 2px}
+.cc-last{font-size:11px;color:var(--gold-dim);margin-top:5px}
