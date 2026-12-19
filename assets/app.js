@@ -503,9 +503,9 @@
 
     // Hero photo uses the SAME url as list cards (no cache-busting timestamp),
     // so it reuses the browser cache instantly instead of re-downloading.
-    const heroPhoto = c.photo ? `<img class="d-hero-photo" src="${photoUrl(c.uid)}" alt="" onerror="this.remove()"><div class="d-hero-fade"></div>` : '';
+    const heroPhoto = c.has_photo ? `<img class="d-hero-photo" src="${photoUrl(c.uid)}" alt="" onerror="this.remove()"><div class="d-hero-fade"></div>` : '';
     const hero = `
-      <div class="d-hero ${c.photo ? 'has-photo' : ''}">
+      <div class="d-hero ${c.has_photo ? 'has-photo' : ''}">
         ${heroPhoto}
         <div class="d-hero-inner">
         <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}</div>

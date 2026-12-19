@@ -4,6 +4,14 @@
 
 ---
 
+## 2026-12-19（续 22）
+
+### 消除双重下载：get 不再返回 base64 照片
+
+- HAR 实证（用户导出 Firefox HAR）：get&id=15 响应 62.3KB 中含 84003 字符 base64 photo 字段，前端根本不用（照片走 <img src=photo.php?raw> 已缓存）。同一张照片下载两遍，且首页10个photo请求共330KB并发抢带宽，把 get 的 receive 阶段拖到16秒。
+- 修复：contacts.php get action 在 json_out 前 $c['has_photo']=!empty($c['photo']); unset($c['photo']); 前端 hero 两处判断 c.photo→c.has_photo。
+- 验证：id=15 响应体 62.3KB→0.7KB（缩小89倍），photo字段消失，has_photo=1 保留，横幅功能正常。网站200。
+
 ## 2026-12-19（续 21）
 
 ### 诊断点击联系人慢 + 请求并行化

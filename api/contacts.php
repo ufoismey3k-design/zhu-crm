@@ -247,6 +247,11 @@ if ($action === 'get') {
     $st->execute([$c['uid']]);
     $c['deals'] = $st->fetchAll();
 
+    // Don't ship the base64 photo here — the UI loads it via <img src=photo.php?raw>
+    // (cached). Sending it again wastes ~60KB per open and doubles the download.
+    $c['has_photo'] = !empty($c['photo']) ? 1 : 0;
+    unset($c['photo']);
+
     json_out(['contact' => $c]);
 }
 
