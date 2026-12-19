@@ -249,7 +249,7 @@
     }
     bar.innerHTML = `<div class="star-bar-title">✦ 星标置顶 · 重要的人</div><div class="star-mini-grid">` +
       items.map(c => {
-        const photo = `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">`;
+        const photo = c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
         return `<div class="contact-card is-star star-mini" data-id="${c.id}" data-uid="${esc(c.uid)}" title="打开 ${esc(c.name)}">
           ${photo}<div class="cc-shade"></div>
           <div class="cc-crown">${starSvg('sb' + c.id)}</div>
@@ -293,7 +293,7 @@
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
       const star = ''; // starred cards use the 3D star emblem instead of a text badge
       const starCrown = c.starred ? `<div class="cc-crown">${starSvg('card' + c.id)}</div>` : '';
-      const photo = `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">`;
+      const photo = c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
       return `<div class="contact-card ${c.starred ? 'is-star' : ''}" data-id="${c.id}" data-uid="${esc(c.uid)}">
         ${photo}
         <div class="cc-shade"></div>
@@ -473,8 +473,8 @@
           <h3>◈ 交流记录</h3>
           ${logs}
           <div class="add-log"><select id="logKind"><option value="note">备注</option><option value="call">电话</option><option value="wechat">微信</option><option value="meeting">会面</option><option value="visit">拜访</option><option value="email">邮件</option></select></div>
-          <div class="date-form">
-            <select id="logYear"></select><span>年</span><select id="logMonth"></select><span>月</span><select id="logDay"></select><span>日</span>
+          <div class="dt-combo" style="margin-top:8px">
+            <input type="date" id="logDate" value="${new Date().toISOString().slice(0,10)}">
             <button type="button" class="time-btn" id="logTimeBtn" title="点击用时钟选时间">🕐 <b id="logTimeVal">09:00</b></button>
           </div>
           <div class="tag-add" style="margin-top:8px"><input id="logContent" placeholder="记录这次交流…"><button class="btn-sm" id="addLogBtn">记一笔</button></div>
@@ -597,15 +597,7 @@
   let logTime = '09:00';
   function initDateSelects() {
     const now = new Date();
-    const fill = (sel, from, to, cur, pad = false) => {
-      if (!sel) return;
-      let h = '';
-      for (let i = from; i <= to; i++) { const v = pad ? String(i).padStart(2, '0') : i; h += `<option value="${v}" ${i === cur ? 'selected' : ''}>${v}</option>`; }
-      sel.innerHTML = h;
-    };
-    fill($('#logYear'), now.getFullYear() - 2, now.getFullYear() + 1, now.getFullYear());
-    fill($('#logMonth'), 1, 12, now.getMonth() + 1);
-    fill($('#logDay'), 1, 31, now.getDate());
+    const dv = $('#logDate'); if (dv && !dv.value) dv.value = now.toISOString().slice(0, 10);
     logTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
     const tv = $('#logTimeVal'); if (tv) tv.textContent = logTime;
     if ($('#logTimeBtn')) $('#logTimeBtn').onclick = () => openTimePicker(logTime, (hh, mm) => {
@@ -614,7 +606,8 @@
     });
   }
   function selectedDateTime() {
-    return `${$('#logYear').value}-${String($('#logMonth').value).padStart(2, '0')}-${String($('#logDay').value).padStart(2, '0')} ${logTime}:00`;
+    const d = $('#logDate')?.value || new Date().toISOString().slice(0, 10);
+    return `${d} ${logTime}:00`;
   }
 
   function bindEditForm() {

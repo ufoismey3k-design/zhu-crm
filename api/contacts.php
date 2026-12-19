@@ -86,6 +86,9 @@ if ($action === 'list') {
         $c['note']       = $r['note_meta'] ?? ''; // list contract: note = private CRM memo
         $c['owner_name'] = $ownerNames[$c['owner_id']] ?? '';
         if (array_key_exists('last_contact', $r)) $c['last_contact'] = $r['last_contact'] ?: '';
+        // Flag photo presence without shipping base64 — lets the client skip
+        // <img> requests for contacts with no photo (huge speedup on mobile).
+        $c['has_photo'] = !empty($c['photo']) ? 1 : 0;
         unset($c['photo']); // never ship base64 photos in list payload (detail/get still has it)
         $matched[] = $c;
         foreach ($c['categories'] ?? [] as $x) $cats[$x] = ($cats[$x] ?? 0) + 1;
@@ -111,18 +114,20 @@ if ($action === 'list') {
 
 // GET starred contacts (all, for the pinned top bar — not paginated)
 if ($action === 'starred') {
-    $st = db()->prepare('SELECT i.card_id, i.uid, i.name, i.org, i.first_phone
+    $st = db()->prepare('SELECT i.card_id, i.uid, i.name, i.org, i.first_phone, i.full_json
                          FROM contacts_index i JOIN contact_meta m ON m.uid=i.uid
                          WHERE i.owner_id=? AND m.starred=1 ORDER BY i.name LIMIT 100');
     $st->execute([(int)$u['id']]);
     $items = [];
     foreach ($st as $r) {
+        $sj = json_decode((string)$r['full_json'], true);
         $items[] = [
-            'id'   => (int)($r['card_id'] ?? 0),
-            'uid'  => $r['uid'],
-            'name' => $r['name'],
-            'org'  => $r['org'],
-            'tel'  => $r['first_phone'],
+            'id'        => (int)($r['card_id'] ?? 0),
+            'uid'       => $r['uid'],
+            'name'      => $r['name'],
+            'org'       => $r['org'],
+            'tel'       => $r['first_phone'],
+            'has_photo' => !empty($sj['photo']) ? 1 : 0,
         ];
     }
     json_out(['items' => $items]);

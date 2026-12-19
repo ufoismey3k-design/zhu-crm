@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 18）
+
+### 交流记录日期控件 + 首页头像加载优化
+
+- **日期控件统一**：交流记录从「年/月/日三个下拉框+时间按钮」改成日历同款 `dt-combo`（`<input type="date" id="logDate">` + 时间按钮），selectedDateTime() 读 #logDate.value，去掉 logYear/logMonth/logDay 残留。
+- **头像加载优化（关键性能）**：根因是每张卡都发 `photo.php?action=raw` 请求，无照片的人返回 404（实测每个 404 耗时 0.17~0.35s），20条/页 = 20个无效请求。修复：contacts.php list/starred 在 unset(photo) 前返回 `has_photo` 标志，前端只对 has_photo=1 的创建 img。实测 20条中仅2位有照片→省18个404。
+- 梁富骏照片实测 HTTP200/27KB/0.27s，photo.php 已有 Cache-Control max-age=86400。不需要服务端缓存（仅2人有照片，避免过度优化）。
+- 用户问是否要去其它项目学经验：不需要，根因清晰（无效请求过多）。
+
 ## 2026-12-19（续 17）
 
 ### 手机返回手势扩展到 tab 切换
