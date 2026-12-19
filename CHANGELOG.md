@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-19（续 21）
+
+### 诊断点击联系人慢 + 请求并行化
+
+- 诊断（服务器本机实测）：list 搜索 34~278ms、get 25~30ms、events 21ms，后端均不慢；1655联系人、索引齐全、有OPcache。真正瓶颈是网络RTT累加：点开一个人原是 get→events→files 三个请求完全串行，每次跨洋一个来回，累计几百ms~数秒。
+- 用户截图 Network 面板佐证：静态资源 lunar.js 435KB(压缩113KB)仅352ms，非瓶颈；多个 contacts.php/events.php/file.php 请求串行 stacked。
+- 修复：openContact 从当前页 contacts 缓存取 uid，并行发起 get + events + file 三个请求，Promise.all 等齐后渲染；loadContactEvents/loadAttachments 支持 prefetched 参数复用结果，不再重复请求。星标栏等无缓存uid场景回退串行。
+- Firefox无头实测尝试失败（沙盒限制，截图/dump-dom均无法执行），用户建议的控制台验证未成。
+- 搜索"本地全索引"方案（Everything式）暂缓：用户担心一下拉几百KB，先做点击优化。
+
 ## 2026-12-19（续 20）
 
 ### 农历生日 + 日历农历显示

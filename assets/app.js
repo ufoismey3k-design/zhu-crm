@@ -423,19 +423,32 @@
   $('#drawerClose').addEventListener('click', closeDrawer);
   $('#drawerMask').addEventListener('click', closeDrawer);
 
+  // Prefetched side-data for the currently opening contact, consumed by
+  // loadContactEvents/loadAttachments so they don't re-request it.
+  let drawerPrefetch = null;
   async function openContact(id, refresh = false) {
+    // Find uid from the current page cache so all three requests can start
+    // together (previously get -> events -> files were fully serial).
+    const cached = contacts.find(c => c.id === id);
+    const uid = cached ? cached.uid : null;
+    drawerPrefetch = null;
+    const evP  = uid ? api(`events.php?action=for_contact&uid=${encodeURIComponent(uid)}`).catch(() => null) : null;
+    const fileP = uid ? api(`file.php?action=list&uid=${encodeURIComponent(uid)}`).catch(() => null) : null;
     const { ok, data } = await api(`contacts.php?action=get&id=${id}`);
     if (!ok) return;
+    // let the side requests finish in parallel with get
+    const [evR, fileR] = await Promise.all([evP, fileP]);
+    drawerPrefetch = { uid: data.contact.uid, events: evR, files: fileR };
     currentContact = data.contact;
     if (!refresh) resetGuard();
     renderDetail(false);
-    loadContactEvents(data.contact.uid);
+    loadContactEvents(data.contact.uid, drawerPrefetch.events);
   }
 
-  async function loadContactEvents(cuid) {
+  async function loadContactEvents(cuid, prefetched) {
     const box = $('#contactEvents'), big = $('#bigEvents');
     if ((!box && !big) || !cuid) return;
-    const r = await api(`events.php?action=for_contact&uid=${encodeURIComponent(cuid)}`);
+    const r = prefetched || await api(`events.php?action=for_contact&uid=${encodeURIComponent(cuid)}`);
     const items = (r.data && r.data.items) || [];
     const html = items.length ? items.map(e => {
       const start = e.starts_at || '';
@@ -971,8 +984,9 @@
       openPhotoCrop(file, c);
     };
     if ($('#expandBtn')) $('#expandBtn').onclick = () => openBig(c);
-    // attachments
-    loadAttachments(c);
+    // attachments (reuse data prefetched in openContact when available)
+    const pf = drawerPrefetch && drawerPrefetch.uid === c.uid ? drawerPrefetch.files : null;
+    loadAttachments(c, pf);
     if ($('#attachInput')) $('#attachInput').onchange = async (e) => {
       const files = [...e.target.files];
       if (!files.length) return;
@@ -993,10 +1007,10 @@
   }
 
   // ---------- file attachments ----------
-  async function loadAttachments(c) {
+  async function loadAttachments(c, prefetched) {
     const box = $('#attachList');
     if (!box) return;
-    const { ok, data } = await api(`file.php?action=list&uid=${encodeURIComponent(c.uid)}`);
+    const { ok, data } = prefetched || await api(`file.php?action=list&uid=${encodeURIComponent(c.uid)}`);
     if (!ok) { box.innerHTML = '<div class="muted">载入失败</div>'; return; }
     const items = data.items || [];
     const imgIdx = [];
