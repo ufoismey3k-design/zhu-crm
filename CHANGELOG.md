@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-19（续 17）
+
+### 手机返回手势扩展到 tab 切换
+
+- 现象：新建日程跳日历界面后返回仍直接退出；共享联系人等 tab 同样。
+- 修复：tab 切换也接入历史栈。switchTab 用户驱动时 pushState({crmTab:name})，fromPop 时不 push；popstate 里抽屉优先关，否则按落地的 history.state.crmTab 切回对应 tab（无则 contacts）。currentTab 追踪当前 tab。
+- 竞态处理：closeDrawerSilent 从 history.back() 改为 replaceState 把抽屉记录就地替换成目标 tab（日历跳转传 'calendar'），避免 popstate 异步覆盖 switchTab。
+- 验证：Node 模拟 5 场景全通过（含核心：列表→联系人→建日程跳日历→返回→回列表不退出；日历中开抽屉→点X→返回→回列表）。
+
 ## 2026-12-19（续 16）
 
 ### 手机返回手势：关抽屉而非退出页面

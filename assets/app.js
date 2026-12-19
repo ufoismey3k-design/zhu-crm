@@ -89,12 +89,14 @@
     drawerPushed = false;
   }
   // Close without a confirmation prompt (used when navigating away from the
-  // detail to another feature). Unwind our history entry if we pushed one.
-  function closeDrawerSilent() {
+  // detail to another feature). Replace the drawer's history entry with the
+  // target tab in place — no back() so there's no async popstate race with the
+  // caller's switchTab(). If no target, keep the current tab.
+  function closeDrawerSilent(targetTab) {
     if (!isDrawerOpen()) return;
     const had = drawerPushed;
     hardCloseDrawer(); // resets drawerPushed
-    if (had) history.back(); // popstate sees a closed drawer -> no-op
+    if (had) history.replaceState({ crmTab: targetTab || currentTab }, '');
   }
 
   // Called by every "leave" action (close drawer / cancel edit). Pure viewing never prompts.
@@ -167,18 +169,30 @@
     if (startTab) switchTab(startTab);
   }
 
-  function switchTab(name) {
+  let currentTab = 'contacts';
+  function switchTab(name, fromPop = false) {
     const t = $$('.tab').find(x => x.dataset.tab === name);
     if (!t) return;
     $$('.tab').forEach(x => x.classList.remove('active'));
     $$('.tab-panel').forEach(x => x.classList.remove('active'));
     t.classList.add('active');
     $('#tab-' + name).classList.add('active');
+    currentTab = name;
+    // Push a history entry on user-driven tab changes so the back gesture
+    // walks back through tabs instead of leaving the app. Never push on pop.
+    if (!fromPop && name !== currentTabHistory()) {
+      history.pushState({ crmTab: name }, '');
+    }
     if (name === 'graph') loadGraph();
     if (name === 'deals') loadDeals();
     if (name === 'timeline') loadTimeline();
     if (name === 'calendar') loadCalendar();
     if (name === 'shared') loadShared();
+  }
+  // The tab encoded in the current history entry (or null at the root).
+  function currentTabHistory() {
+    const st = history.state;
+    return st && st.crmTab ? st.crmTab : null;
   }
 
   function bindTabs() {
@@ -327,13 +341,19 @@
       }
     });
   }
-  // Called by every "leave" action (close drawer / cancel edit). Pure viewing never prompts.
+  // Back gesture: close the drawer first, then walk back through tabs.
+  // popstate fires with history.state already set to the entry we landed on.
   window.addEventListener('popstate', () => {
     if (suppressPop) { suppressPop = false; hardCloseDrawer(); return; }
     if (isDrawerOpen()) {
       drawerPushed = false;
       attemptLeave(hardCloseDrawer);
+      return;
     }
+    // No drawer: restore the tab encoded in the entry we landed on.
+    const st = history.state || {};
+    const tab = st.crmTab && $$('.tab').some(x => x.dataset.tab === st.crmTab) ? st.crmTab : 'contacts';
+    if (tab !== currentTab) switchTab(tab, true);
   });
   // reset per-contact guard state whenever a new detail is shown
   function resetGuard() { dirty = false; synced = false; }
@@ -367,7 +387,7 @@
     if (big) big.innerHTML = html;
     const bind = scope => $$(scope + ' .ce-contact-event').forEach(el => el.onclick = () => {
       $('#modalMask').hidden = true;
-      closeDrawerSilent();
+      closeDrawerSilent('calendar');
       switchTab('calendar');
       setTimeout(() => {
         const ev = (typeof calEvents !== 'undefined' ? calEvents : []).find(x => x.id === +el.dataset.id);
@@ -789,7 +809,7 @@
     if ($('#mergeBtn')) $('#mergeBtn').onclick = openMergeContact;
     if ($('#shareBtn')) $('#shareBtn').onclick = shareCurrentContact;
     if ($('#addContactEvent')) $('#addContactEvent').onclick = () => {
-      closeDrawerSilent();
+      closeDrawerSilent('calendar');
       switchTab('calendar');
       setTimeout(() => eventModal(null, c.uid), 150);
     };
