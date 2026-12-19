@@ -49,7 +49,11 @@
   const toast = (msg) => { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const initial = (name) => (name || '?').trim().charAt(0);
-  const photoUrl = (uid, v = '') => `api/photo.php?action=raw&uid=${encodeURIComponent(uid)}${v ? '&v=' + v : ''}`;
+  // Cache-friendly photo URL: no timestamp by default so the browser reuses
+  // the exact same URL the cards already loaded. Bump version only after an
+  // actual upload (see afterPhoto) to force one refresh.
+  let photoCacheVer = '';
+  const photoUrl = (uid, v = photoCacheVer) => `api/photo.php?action=raw&uid=${encodeURIComponent(uid)}${v ? '&v=' + v : ''}`;
   // Golden five-point star emblem — one definition, reused everywhere (card, star bar, detail, edit).
   const starSvg = (key) => `<svg viewBox="0 0 480 480" class="cc-star-svg" aria-label="星标">
     <defs><linearGradient id="mg${key}" x1="0" y1="0" x2="1" y2="1">
@@ -425,9 +429,14 @@
     const logs = c.interactions.map(i => `<div class="log-item"><span class="log-kind">${esc(i.kind)}</span>${esc(i.content)}<div class="log-meta">${esc(i.author)} · ${esc(i.happened_at)} <a href="#" class="log-del" data-id="${i.id}" style="color:var(--red);float:right">删除</a></div></div>`).join('') || '<div class="muted">还没有交流记录</div>';
     const deals = c.deals.map(d => `<div class="log-item"><b>${esc(d.title)}</b> <span class="muted">· ${esc(d.kind)}</span>${d.amount ? ` <span style="color:var(--gold2)">¥${d.amount}</span>` : ''}<div class="log-meta">${esc(d.author)} · ${esc(d.created_at)}</div></div>`).join('') || '<div class="muted">暂无</div>';
 
+    // Hero photo uses the SAME url as list cards (no cache-busting timestamp),
+    // so it reuses the browser cache instantly instead of re-downloading.
+    const heroPhoto = c.photo ? `<img class="d-hero-photo" src="${photoUrl(c.uid)}" alt="" onerror="this.remove()"><div class="d-hero-fade"></div>` : '';
     const hero = `
-      <div class="d-hero">
-        <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}<img class="d-avatar-photo" src="${photoUrl(c.uid, Date.now())}" alt="" onerror="this.remove()"></div>
+      <div class="d-hero ${c.photo ? 'has-photo' : ''}">
+        ${heroPhoto}
+        <div class="d-hero-inner">
+        <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}</div>
         <div class="d-name-row">
           <div class="d-name">${esc(c.name)}</div>
           ${!edit ? `<button class="hero-star ${c.starred ? 'on' : ''}" id="heroStar" data-star="${c.starred ? 1 : 0}" title="${c.starred ? '取消星标' : '设为星标'}">${starSvg('hero' + c.id)}</button>` : ''}
@@ -438,6 +447,7 @@
           ${!edit ? `<button class="btn-sm" id="expandBtn">⤢ 放大</button>` : ''}
           <label class="btn-sm upload-label">📷 照片<input type="file" id="photoInput" accept="image/*" hidden></label>
           ${!edit ? `<button class="btn-sm" id="shareBtn" title="共享到公共联系人池">⇄ 共享</button><button class="btn-sm" id="mergeBtn" title="把其他人合并进这个联系人">⊕ 合并</button><button class="btn-sm" id="delContactBtn" style="color:var(--red)">✕ 删除</button>` : ''}
+        </div>
         </div>
       </div>`;
 
@@ -956,7 +966,7 @@
     $('#modalBox').innerHTML = `
       <button class="drawer-close" id="bigClose">×</button>
       <div class="big-edit-head">
-        <img class="big-avatar" src="${photoUrl(c.uid, Date.now())}" alt="" onerror="this.style.display='none'">
+        <img class="big-avatar" src="${photoUrl(c.uid)}" alt="" onerror="this.style.display='none'">
         <div><h2>${esc(c.name)}</h2><p class="muted">详尽编辑 · 资料会同步到手机通讯录</p></div>
       </div>
       <div class="big-edit-grid">
@@ -1259,6 +1269,7 @@
     reader.readAsDataURL(file);
   }
   function afterPhoto() {
+    photoCacheVer = String(Date.now()); // bust cache only after a real upload
     const big = $('#modalBox')?.classList.contains('modal-edit');
     openContact(currentContact.id, true);
     if (big) setTimeout(() => openBig(currentContact), 50);
