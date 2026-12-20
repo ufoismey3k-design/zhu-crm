@@ -383,6 +383,8 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .ce-top b{color:var(--txt);font-size:13px;flex:1}
 .ce-time{color:var(--gold2);font-size:11px;font-variant-numeric:tabular-nums}
 .ce-meta,.ce-names{color:var(--muted);font-size:11px;margin-top:4px}
+.ce-person{color:var(--gold2);text-decoration:none;border-bottom:1px dotted var(--gold2);cursor:pointer}
+.ce-person:hover{color:var(--gold);border-bottom-style:solid}
 .ce-actions{margin-top:6px;display:flex;gap:12px}
 .ce-actions a{color:var(--gold2);font-size:11px;text-decoration:none}
 .ev-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}

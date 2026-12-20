@@ -115,7 +115,9 @@ function rrule_until(string $r): ?string {
     return null;
 }
 
-/** Expand recurring events into virtual occurrences (same id + _date = occurrence date). */
+/** Expand recurring events into virtual occurrences (same id + _date = occurrence date).
+ *  Walks from the visible window backwards to the series start, so a weekly
+ *  rule created a year ago doesn't iterate hundreds of skipped weeks. */
 function expand_events(array $items, string $from, string $to): array {
     $out = [];
     $dowMap = ['SU' => 0, 'MO' => 1, 'TU' => 2, 'WE' => 3, 'TH' => 4, 'FR' => 5, 'SA' => 6];
@@ -126,46 +128,99 @@ function expand_events(array $items, string $from, string $to): array {
         if ($rule === '') { $out[] = $e; continue; }
         $p = [];
         foreach (explode(';', $rule) as $kv) { $x = explode('=', $kv, 2); if (count($x) === 2) $p[$x[0]] = $x[1]; }
-        $freq = $p['FREQ'] ?? ''; $interval = max(1, (int)($p['INTERVAL'] ?? 1));
+        $freq = $p['FREQ'] ?? '';
+        if (!in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY'], true)) { $out[] = $e; continue; }
+        $interval = max(1, (int)($p['INTERVAL'] ?? 1));
         $count = isset($p['COUNT']) ? (int)$p['COUNT'] : null;
-        $byday = isset($p['BYDAY']) ? array_map(fn($d) => $dowMap[$d] ?? -1, explode(',', $p['BYDAY'])) : [];
-        $s0 = strtotime($e['starts_at']); $dur = strtotime($e['ends_at']) - $s0;
-        $timeOfDay = (int)date('H', $s0) * 3600 + (int)date('i', $s0) * 60;
-        $until = isset($p['UNTIL']) ? (preg_match('/^\d{8}/', $p['UNTIL']) ? strtotime(substr($p['UNTIL'], 0, 8) . ' 23:59:59') : null) : null;
+        $byday = isset($p['BYDAY']) ? array_values(array_filter(array_map(fn($d) => $dowMap[$d] ?? -1, explode(',', $p['BYDAY'])), fn($d) => $d >= 0)) : [];
+        $s0 = strtotime($e['starts_at']); $dur = max(0, strtotime($e['ends_at']) - $s0);
+        $timeOfDay = ((int)date('H', $s0) * 3600 + (int)date('i', $s0) * 60);
+        $until = null;
+        if (isset($p['UNTIL'])) {
+            $until = preg_match('/^\d{8}/', $p['UNTIL'])
+                ? strtotime(substr($p['UNTIL'], 0, 8) . ' 23:59:59') : null;
+        }
         $startDay = strtotime($e['_date'] . ' 00:00:00');
+
+        // For bounded rules (COUNT/UNTIL) we must count from k=0 — otherwise a
+        // window far in the future would mis-report exhausted occurrences.
+        // Unbounded rules jump straight to the visible window: O(window) instead
+        // of O(age of series).
+        $bounded = ($count !== null || $until !== null);
+        $k0 = 0;
+        if (!$bounded) {
+            if ($freq === 'DAILY') {
+                $k0 = max(0, (int)floor(($tFrom - $startDay) / 86400 / $interval) - 1);
+            } elseif ($freq === 'WEEKLY') {
+                $k0 = max(0, (int)floor(($tFrom - $startDay) / (86400 * 7 * $interval)) - 1);
+            } else {
+                $months = ((int)date('Y', $tFrom) - (int)date('Y', $startDay)) * 12
+                        + (int)date('m', $tFrom) - (int)date('m', $startDay);
+                $k0 = max(0, (int)floor($months / $interval) - 1);
+            }
+        }
+
         $n = 0;
-        for ($k = 0; $k < 4000; $k++) {
-            if ($freq === 'DAILY') $day = strtotime("+$k days", $startDay);
+        for ($k = $k0; $k < $k0 + 5000; $k++) {
+            if ($freq === 'DAILY') $day = strtotime('+' . ($k * $interval) . ' days', $startDay);
             elseif ($freq === 'WEEKLY') $day = strtotime('+' . ($k * 7 * $interval) . ' days', $startDay);
             else {
-                $mk = $k * $interval;
-                $day = strtotime('+' . $mk . ' months', $startDay);
-                if ((int)date('j', $day) !== (int)date('j', $startDay)) { if ($day - $dur > $tTo) break; continue; }
+                $day = strtotime('+' . ($k * $interval) . ' months', $startDay);
+                // skip months where the original day-of-month doesn't exist
+                if ((int)date('j', $day) !== (int)date('j', $startDay)) {
+                    if ($day - $dur > $tTo) break;
+                    continue;
+                }
             }
             if ($day > $tTo + 86400 * 2) break;
             if ($day < $startDay) continue;
-            if ($until !== null && $day > $until) break;
+
             if ($freq === 'WEEKLY' && $byday) {
-                $weekStart = strtotime('-' . (int)date('w', $startDay) . ' days', $day);
+                $weekStart = strtotime('-' . (int)date('w', $day) . ' days', $day);
                 $hits = [];
-                foreach ($byday as $dw) { if ($dw >= 0) $hits[] = strtotime("+$dw days", $weekStart) + $timeOfDay; }
+                foreach ($byday as $dw) $hits[] = strtotime('+' . $dw . ' days', $weekStart) + $timeOfDay;
                 sort($hits);
                 foreach ($hits as $h) {
                     if ($h < $startDay) continue;
                     $n++;
                     if ($count !== null && $n > $count) break 2;
                     if ($until !== null && $h > $until) break 2;
-                    if ($h + $dur >= $tFrom && $h <= $tTo) { $o = $e; $o['_date'] = date('Y-m-d', $h); $o['_start'] = date('Y-m-d H:i:s', $h); $o['_end'] = date('Y-m-d H:i:s', $h + $dur); $out[] = $o; }
+                    if ($h + $dur >= $tFrom && $h <= $tTo) {
+                        $o = $e; $o['_date'] = date('Y-m-d', $h);
+                        $o['_start'] = date('Y-m-d H:i:s', $h); $o['_end'] = date('Y-m-d H:i:s', $h + $dur);
+                        $out[] = $o;
+                    }
                 }
                 continue;
             }
             $n++;
             if ($count !== null && $n > $count) break;
-            if ($day + $dur >= $tFrom && $day <= $tTo) { $o = $e; $o['_date'] = date('Y-m-d', $day); $o['_start'] = date('Y-m-d H:i:s', $day); $o['_end'] = date('Y-m-d H:i:s', $day + $dur); $out[] = $o; }
+            if ($until !== null && $day > $until) break;
+            if ($day + $dur >= $tFrom && $day <= $tTo) {
+                $o = $e; $o['_date'] = date('Y-m-d', $day);
+                $o['_start'] = date('Y-m-d H:i:s', $day); $o['_end'] = date('Y-m-d H:i:s', $day + $dur);
+                $out[] = $o;
+            }
         }
     }
     usort($out, fn($a, $b) => strcmp($a['_start'] ?? $a['starts_at'], $b['_start'] ?? $b['starts_at']));
     return $out;
+}
+
+/** Keep the normalized event_contacts table in sync with an event's contact_uids. */
+function sync_event_contacts(int $eventId, int $ownerId, array $uids): void {
+    static $hasTable = null;
+    if ($hasTable === null) {
+        try { $hasTable = (bool)db()->query("SHOW TABLES LIKE 'event_contacts'")->fetch(); }
+        catch (Throwable $e) { $hasTable = false; }
+    }
+    if (!$hasTable) return; // graceful degradation before migration
+    $uids = array_values(array_unique(array_filter(array_map('strval', $uids), fn($x) => $x !== '')));
+    db()->prepare('DELETE FROM event_contacts WHERE event_id=?')->execute([$eventId]);
+    if (!$uids) return;
+    $vals = []; $params = [];
+    foreach ($uids as $uid) { $vals[] = '(?,?,?)'; $params[] = $eventId; $params[] = $ownerId; $params[] = $uid; }
+    db()->prepare('INSERT IGNORE INTO event_contacts (event_id, owner_id, uid) VALUES ' . implode(',', $vals))->execute($params);
 }
 
 /** Bump CalDAV sync token so DAVx5 picks up the change. */
@@ -236,12 +291,26 @@ if ($action === 'list' && $method === 'GET') {
 if ($action === 'for_contact' && $method === 'GET') {
     $cuid = (string)($_GET['uid'] ?? '');
     if ($cuid === '') json_out(['items' => []]);
-    // contact_uids is a comma-separated list; match exact token to avoid partial uid collisions
-    $st = db()->prepare("SELECT id, uid, title, starts_at, ends_at, all_day, location, description, contact_uids, rrule
-                         FROM events_index WHERE owner_id=?
-                         AND (contact_uids=? OR contact_uids LIKE ? OR contact_uids LIKE ? OR contact_uids LIKE ?)
-                         ORDER BY starts_at DESC LIMIT 50");
-    $st->execute([$OWNER_ID, $cuid, $cuid . ',%', '%,' . $cuid . ',%', '%,' . $cuid]);
+    // Normalized join: indexed lookup instead of scanning events_index with LIKE.
+    // Falls back to the legacy token match when the migration hasn't run yet.
+    static $hasEc = null;
+    if ($hasEc === null) {
+        try { $hasEc = (bool)db()->query("SHOW TABLES LIKE 'event_contacts'")->fetch(); }
+        catch (Throwable $e) { $hasEc = false; }
+    }
+    if ($hasEc) {
+        $st = db()->prepare("SELECT e.id, e.uid, e.title, e.starts_at, e.ends_at, e.all_day, e.location, e.description, e.contact_uids, e.rrule
+                             FROM event_contacts ec JOIN events_index e ON e.id=ec.event_id
+                             WHERE ec.uid=? AND ec.owner_id=? AND e.owner_id=?
+                             ORDER BY e.starts_at DESC LIMIT 50");
+        $st->execute([$cuid, $OWNER_ID, $OWNER_ID]);
+    } else {
+        $st = db()->prepare("SELECT id, uid, title, starts_at, ends_at, all_day, location, description, contact_uids, rrule
+                             FROM events_index WHERE owner_id=?
+                             AND (contact_uids=? OR contact_uids LIKE ? OR contact_uids LIKE ? OR contact_uids LIKE ?)
+                             ORDER BY starts_at DESC LIMIT 50");
+        $st->execute([$OWNER_ID, $cuid, $cuid . ',%', '%,' . $cuid . ',%', '%,' . $cuid]);
+    }
     $items = $st->fetchAll();
     json_out(['items' => $items]);
 }
@@ -291,6 +360,7 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
         $bak->prepare('UPDATE calendarobjects SET calendardata=?, etag=?, size=?, lastmodified=?, uid=? WHERE id=?')
             ->execute([$raw, $etag, strlen($raw), time(), $uid, $objId]);
         save_mirror($objId, $e, $OWNER_ID);
+        sync_event_contacts((int)$in['id'], $OWNER_ID, $contacts);
         bump_sync($uri, 2, $CAL_ID); // 2 = updated
         json_out(['ok' => true, 'id' => (int)$in['id'], 'uid' => $uid]);
     }
@@ -302,6 +372,7 @@ if ($method === 'POST' && in_array($action, ['create', 'update'], true)) {
     ]);
     $objId = (int)$bak->lastInsertId();
     $mirrorId = save_mirror($objId, $e, $OWNER_ID);
+    sync_event_contacts((int)$mirrorId, $OWNER_ID, $contacts);
     bump_sync($uri, 1, $CAL_ID); // 1 = created
 
     // Events are shown in each contact's dedicated "相关日程" section (for_contact).
@@ -317,6 +388,7 @@ if ($method === 'DELETE') {
     $r = $st->fetch();
     if (!$r) json_out(['ok' => true]);
     db('baikal')->prepare('DELETE FROM calendarobjects WHERE id=?')->execute([$r['obj_id']]);
+    try { db()->prepare('DELETE FROM event_contacts WHERE event_id=?')->execute([$id]); } catch (Throwable $e) {}
     db()->prepare('DELETE FROM events_index WHERE id=?')->execute([$id]);
     bump_sync($r['uid'] . '.ics', 3, $CAL_ID); // 3 = deleted
     json_out(['ok' => true]);

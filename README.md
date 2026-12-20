@@ -63,6 +63,7 @@
         │  zhu_crm 镜像表          │
         │  contacts_index          │
         │  events_index            │
+        │  event_contacts ← 日程↔联系人规范化关联（双向索引）
         └──────────┬───────────────┘
                    │ 读取（快）
         ┌──────────▼───────────────┐
@@ -71,6 +72,8 @@
 ```
 
 - **读**走镜像表（快），**写**同时更新镜像与 Baikal 权威数据
+- 联系人列表的过滤 / 计数 / 分页全部下推 SQL，只解码当前页；后台索引的 last_contact 改为一次性聚合 JOIN
+- 日程 ↔ 联系人用 `event_contacts` 关联表双向索引，联系人详情的「相关日程」不再是全表 LIKE 扫描
 - **cron 反向同步**：`rebuild_index.php` 每 5 分钟（联系人）、`rebuild_events.php` 每 2 分钟（日程）
 - 附件/头像存放在站点外的 `crm-data/`（files/、photos/）
 
@@ -115,7 +118,9 @@ zhu-crm/
    mysql zhu_crm < schema.sql
    mysql zhu_crm < schema_index.sql
    mysql zhu_crm < sql/2026-12-17_rrule.sql
+   mysql zhu_crm < sql/2026-12-22_event_contacts.sql   # 日程-联系人关联表 + 历史回填
    ```
+   老库升级只需执行最后两条增量脚本（幂等，可重复执行）。
 4. 把 `api/`、`assets/`、`index.php` 放到站点根目录（如 `/var/www/crm`），nginx 指向该目录并配好 PHP-FPM
 5. 定时任务：
    ```cron

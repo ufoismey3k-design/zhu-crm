@@ -124,6 +124,23 @@ function ical_unescape(string $s): string {
     return str_replace(['\\\\', '\\;', '\\,', '\\n'], ['\\', ';', ',', "\n"], $s);
 }
 
+/** Keep event_contacts in sync when an iCalendar object is (re)imported. */
+function rebuild_sync_event_contacts(int $eventId, int $ownerId, array $uids): void {
+    static $hasTable = null;
+    if ($hasTable === null) {
+        try { $hasTable = (bool)db()->query("SHOW TABLES LIKE 'event_contacts'")->fetch(); }
+        catch (Throwable $e) { $hasTable = false; }
+    }
+    if (!$hasTable) return;
+    $uids = array_values(array_unique(array_filter(array_map('strval', $uids), fn($x) => $x !== '')));
+    $crm = db();
+    $crm->prepare('DELETE FROM event_contacts WHERE event_id=?')->execute([$eventId]);
+    if (!$uids) return;
+    $vals = []; $params = [];
+    foreach ($uids as $uid) { $vals[] = '(?,?,?)'; $params[] = $eventId; $params[] = $ownerId; $params[] = $uid; }
+    $crm->prepare('INSERT IGNORE INTO event_contacts (event_id, owner_id, uid) VALUES ' . implode(',', $vals))->execute($params);
+}
+
 // name -> uid map from contacts mirror (for ATTENDEE reverse mapping)
 $nameToUid = [];
 foreach ($crm->query('SELECT uid, name FROM contacts_index') as $r) {
@@ -197,6 +214,10 @@ foreach ($objects as $row) {
                 contact_uids=VALUES(contact_uids),etag=VALUES(etag)');
         }
         $st->execute($cols);
+        $mid = $crm->prepare('SELECT id FROM events_index WHERE uid=?');
+        $mid->execute([$e['uid']]);
+        $mirrorId = (int)$mid->fetchColumn();
+        rebuild_sync_event_contacts($mirrorId, (int)$cols['owner_id'], $e['contact_uids']);
         if (isset($existing[$e['uid']])) $updated++; else $added++;
         $changed++;
     }
@@ -205,6 +226,7 @@ foreach ($objects as $row) {
 // remove mirror rows whose calendar object is gone (deleted on phone)
 foreach ($existing as $uid => $r) {
     if (!isset($seen[$uid])) {
+        try { $crm->prepare('DELETE FROM event_contacts WHERE event_id=?')->execute([(int)$r['id']]); } catch (Throwable $e) {}
         $crm->prepare('DELETE FROM events_index WHERE uid=?')->execute([$uid]);
         $removed++;
     }

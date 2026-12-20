@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-22
+
+### 架构提速：日程↔联系人规范化关联 + 列表查询下推 + RRULE 算法修复
+
+- **关联表**：新增 `event_contacts(event_id, owner_id, uid)` 关联表与迁移回填脚本（`sql/2026-12-22_event_contacts.sql`）；网页建/改日程、手机 Cron 反向同步都同步维护该表；联系人详情「相关日程」从全表 `contact_uids LIKE` 扫描改为走 `(uid, owner_id)` 索引 JOIN。`schema.sql` 同步建表，迁移幂等可重复执行，未迁移时优雅回退旧逻辑。
+- **速度**：`contacts.php list` 把 scope/q/cat 过滤、总数统计、分类计数、分页全部下推 SQL，只解码当前页的 `full_json`（原来无条件解码全部 ~1650 条再 PHP 过滤）；后台 `action=index` 的 `last_contact` 从逐行相关子查询改为一次性聚合 JOIN。
+- **算法**：修复 `expand_events` 里 `DAILY` 忽略 `INTERVAL` 的 bug；无界规则从可见窗口反推起点，避免几年重复的日程空转；有界规则（COUNT/UNTIL）仍从 k=0 起算保证次数正确。Node 迁移等价测试 6/6 通过（DAILY INTERVAL / WEEKLY BYDAY / COUNT / UNTIL / MONTHLY / 跨年起点）。
+- **体验闭环**：日历当日日程里的关联联系人名字现在可点击直达联系人详情；从联系人「相关日程」跳日历时定位到该日程所在月日，避免跳到当月找不到。新增 `contacts.php?action=find` 轻量 uid→id 查询。
+- 验证：PHP 语法用 php-parser 全量通过；JS `node --check` 通过；RRULE 算法 6/6。本环境无 PHP/MySQL 运行时，未做端到端联调。
+
 ## 2026-12-21
 
 ### 头像来源多样化 + 上传失败修复
