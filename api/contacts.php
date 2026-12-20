@@ -32,10 +32,15 @@ function decode_notes(?string $raw, ?string $legacy = null): array {
 // GET index: slim full list for client-side instant search. Loaded once in the
 // background; contains only fields needed to filter and render a card.
 if ($action === 'index') {
+    // Aggregate last_contact once (a correlated subquery per row costs N index
+    // lookups on every background index build).
     $rows = db()->prepare('SELECT i.card_id, i.uid, i.name, i.org, i.title, i.first_phone,
                                   i.categories, i.starred, i.visibility, i.owner_id, i.full_json,
-                                  (SELECT MAX(x.happened_at) FROM interactions x WHERE x.uid=i.uid) AS last_contact
-                           FROM contacts_index i WHERE i.owner_id=? ORDER BY i.card_id');
+                                  lc.last_contact
+                           FROM contacts_index i
+                           LEFT JOIN (SELECT uid, MAX(happened_at) AS last_contact FROM interactions GROUP BY uid) lc
+                             ON lc.uid=i.uid
+                           WHERE i.owner_id=? ORDER BY i.card_id');
     $rows->execute([(int)$u['id']]);
     $items = [];
     foreach ($rows as $r) {
@@ -59,7 +64,8 @@ if ($action === 'index') {
 }
 
 // GET list: read from contacts_index mirror (fast) — Baikal vCards are synced in background.
-// Server-side pagination: pass page & pageSize to receive only one slice (tiny payload).
+// Filtering, counting and pagination all happen in SQL: only the visible page's
+// full_json is decoded/shipped, so a 1600-contact list stays constant-time.
 // Backward compatible: no page param => full list (old contract).
 if ($action === 'list') {
     $q = trim($_GET['q'] ?? '');
@@ -68,6 +74,7 @@ if ($action === 'list') {
     $paged = isset($_GET['page']);
     $page = max(1, (int)($_GET['page'] ?? 1));
     $pageSize = max(1, min(500, (int)($_GET['pageSize'] ?? 50)));
+    $ownerId = (int)$u['id'];
 
     // Owner display names — small table, load once (mirror doesn't store owner_name)
     $ownerNames = [];
@@ -75,69 +82,86 @@ if ($action === 'list') {
         $ownerNames[(int)$usr['id']] = $usr['displayname'];
     }
 
-    // Mirror is authoritative for list. Join contact_meta only for owner_id.
     $sortParam = $_GET['sort'] ?? 'card';
     $sortRecent = ($sortParam === 'recent');
     if ($sortRecent) {
-        // Sort by most recent interaction; contacts with no interaction sink to the end.
         $sort = 'last_contact DESC, i.card_id ASC';
         $selectExtra = ', (SELECT MAX(x.happened_at) FROM interactions x WHERE x.uid=i.uid) AS last_contact';
     } else {
         $sort = ($sortParam === 'name') ? 'i.name' : 'i.card_id';
         $selectExtra = '';
     }
-    // STRICT per-user isolation: only this owner's contacts are ever listed.
-    $rows = db()->prepare(
-        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.search_blob, i.owner_id' . $selectExtra . '
-         FROM contacts_index i
-         WHERE i.owner_id = ?
-         ORDER BY ' . $sort
-    );
-    $rows->execute([(int)$u['id']]);
-    $rows = $rows->fetchAll();
 
-    $matched = [];  // full contact objects for ALL matches (only slice is json-encoded to client)
+    // Build WHERE once; same clauses drive COUNT, category counts and the page slice.
+    $where = ['i.owner_id=?'];
+    $params = [$ownerId];
+    if ($scope === 'shared') $where[] = "i.visibility='shared'";
+    // 'mine' is identical to owner_id=? (strict per-user isolation) — no extra clause.
+    if ($scope === 'starred') $where[] = 'i.starred=1';
+    if ($q !== '') {
+        $where[] = "i.search_blob LIKE ? ESCAPE '\\'";
+        $escQ = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q);
+        $params[] = '%' . $escQ . '%';
+    }
+    if ($cat !== '') { $where[] = 'FIND_IN_SET(?, i.categories)'; $params[] = $cat; }
+    $whereSql = implode(' AND ', $where);
+
+    $countSt = db()->prepare("SELECT COUNT(*) FROM contacts_index i WHERE $whereSql");
+    $countSt->execute($params);
+    $total = (int)$countSt->fetchColumn();
+
+    // Category counts within the current filter (minus the category filter itself,
+    // so switching categories still shows the real distribution).
+    $catWhere = ['i.owner_id=?'];
+    $catParams = [$ownerId];
+    if ($scope === 'shared') $catWhere[] = "i.visibility='shared'";
+    if ($scope === 'starred') $catWhere[] = 'i.starred=1';
+    if ($q !== '') { $catWhere[] = "i.search_blob LIKE ? ESCAPE '\\'"; $catParams[] = '%' . $escQ . '%'; }
     $cats = [];
-    foreach ($rows as $r) {
-        // Cheap filters from mirror columns BEFORE decoding the big full_json
-        if ($scope === 'shared' && $r['visibility'] !== 'shared') continue;
-        if ($scope === 'mine' && (int)($r['owner_id'] ?? 0) !== (int)$u['id']) continue;
-        if ($scope === 'starred' && !(int)$r['starred']) continue;
-        if ($q !== '' && mb_stripos((string)$r['search_blob'], $q) === false) continue;
-        if ($cat !== '' && !in_array($cat, explode(',', (string)$r['categories']), true)) continue;
-
-        $c = json_decode((string)$r['full_json'], true);
-        if (!is_array($c) || ($c['uid'] ?? '') === '') continue;
-        // Overlay fields that live outside the vCard mirror
-        $c['visibility'] = $r['visibility'];
-        $c['owner_id']   = $r['owner_id'] !== null ? (int)$r['owner_id'] : 0;
-        $c['starred']    = (int)$r['starred'];
-        $c['note']       = $r['note_meta'] ?? ''; // list contract: note = private CRM memo
-        $c['owner_name'] = $ownerNames[$c['owner_id']] ?? '';
-        if (array_key_exists('last_contact', $r)) $c['last_contact'] = $r['last_contact'] ?: '';
-        // Flag photo presence without shipping base64 — lets the client skip
-        // <img> requests for contacts with no photo (huge speedup on mobile).
-        $c['has_photo'] = !empty($c['photo']) ? 1 : 0;
-        unset($c['photo']); // never ship base64 photos in list payload (detail/get still has it)
-        $matched[] = $c;
-        foreach ($c['categories'] ?? [] as $x) $cats[$x] = ($cats[$x] ?? 0) + 1;
+    $catSql = implode(' AND ', $catWhere);
+    $catSt = db()->prepare("SELECT i.categories FROM contacts_index i WHERE $catSql");
+    $catSt->execute($catParams);
+    foreach ($catSt as $r) {
+        foreach (explode(',', (string)$r['categories']) as $x) {
+            if ($x !== '') $cats[$x] = ($cats[$x] ?? 0) + 1;
+        }
     }
     arsort($cats);
 
-    $total = count($matched);
     $pages = max(1, (int)ceil($total / $pageSize));
+    // LIMIT/OFFSET are ints derived from intval'd inputs — safe to inline.
+    // Native PDO MySQL prepares can't bind them as strings.
+    $limitSql = $paged ? ' LIMIT ' . $pageSize . ' OFFSET ' . ($page - 1) * $pageSize : '';
+    $rows = db()->prepare(
+        'SELECT i.full_json, i.name, i.org, i.visibility, i.starred, i.note_meta, i.categories, i.owner_id' . $selectExtra . '
+         FROM contacts_index i WHERE ' . $whereSql . ' ORDER BY ' . $sort . $limitSql
+    );
+    $rows->execute($params);
+
+    $matched = [];
+    foreach ($rows as $r) {
+        $c = json_decode((string)$r['full_json'], true);
+        if (!is_array($c) || ($c['uid'] ?? '') === '') continue;
+        $c['visibility'] = $r['visibility'];
+        $c['owner_id']   = $r['owner_id'] !== null ? (int)$r['owner_id'] : 0;
+        $c['starred']    = (int)$r['starred'];
+        $c['note']       = $r['note_meta'] ?? '';
+        $c['owner_name'] = $ownerNames[$c['owner_id']] ?? '';
+        if (array_key_exists('last_contact', $r)) $c['last_contact'] = $r['last_contact'] ?: '';
+        $c['has_photo'] = !empty($c['photo']) ? 1 : 0;
+        unset($c['photo']); // never ship base64 photos in list payload
+        $matched[] = $c;
+    }
+
     if ($paged) {
-        $start = ($page - 1) * $pageSize;
-        $slice = array_slice($matched, $start, $pageSize);
         json_out([
-            'contacts' => $slice,
+            'contacts' => $matched,
             'categories' => $cats,
             'total' => $total,
             'page' => $page,
             'pages' => $pages,
         ]);
     }
-    // legacy full-list contract (no page param)
     json_out(['contacts' => $matched, 'categories' => $cats, 'total' => $total]);
 }
 
@@ -194,6 +218,16 @@ if ($action === 'birthdays') {
         ];
     }
     json_out(['items' => $items]);
+}
+
+// GET find contact id by uid (tiny payload) — lets the calendar jump to a
+// contact's detail page without loading the whole list.
+if ($action === 'find') {
+    $uid = (string)($_GET['uid'] ?? '');
+    $st = db()->prepare('SELECT card_id AS id FROM contacts_index WHERE uid=? AND owner_id=?');
+    $st->execute([$uid, (int)$u['id']]);
+    $id = $st->fetchColumn();
+    json_out(['id' => $id ? (int)$id : 0]);
 }
 
 // GET uid -> name lookup for a set of uids (tiny payload)

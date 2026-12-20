@@ -153,3 +153,15 @@ CREATE TABLE IF NOT EXISTS shared_content (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_person (person_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 日程与联系人的规范化关联（取代 events_index.contact_uids 逗号串的 LIKE 查询）。
+-- 一条日程可关联多个联系人；删除日程/联系人时由业务层同步清理。
+CREATE TABLE IF NOT EXISTS event_contacts (
+  event_id INT NOT NULL,
+  owner_id INT NOT NULL DEFAULT 1,
+  uid VARCHAR(64) NOT NULL,
+  PRIMARY KEY (event_id, uid),
+  INDEX idx_uid_owner (uid, owner_id),
+  INDEX idx_owner (owner_id),
+  FOREIGN KEY (event_id) REFERENCES events_index(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

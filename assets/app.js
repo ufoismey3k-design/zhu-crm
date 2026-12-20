@@ -511,6 +511,7 @@
     if ((!box && !big) || !cuid) return;
     const r = prefetched || await api(`events.php?action=for_contact&uid=${encodeURIComponent(cuid)}`);
     const items = (r.data && r.data.items) || [];
+    window.__contactEvents = items;
     const html = items.length ? items.map(e => {
       const start = e.starts_at || '';
       const when = e.all_day ? start.slice(0, 10) + ' 全天' : start.replace('T', ' ').slice(0, 16);
@@ -525,12 +526,19 @@
     const bind = scope => $$(scope + ' .ce-contact-event').forEach(el => el.onclick = () => {
       $('#modalMask').hidden = true;
       closeDrawerSilent('calendar');
-      switchTab('calendar');
+      // Land on the event's month/day so the editor opens with the right context.
+      const target = (currentContact && (window.__contactEvents || []).find(x => x.id === +el.dataset.id));
+      const dateStr = (target && (target._date || target.starts_at || '').slice(0, 10)) || '';
+      if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        calYear = +dateStr.slice(0, 4); calMonth = +dateStr.slice(5, 7) - 1; calSelected = dateStr;
+      }
+      switchTab('calendar'); // loads the month from calYear/calMonth set above
       setTimeout(() => {
-        const ev = (typeof calEvents !== 'undefined' ? calEvents : []).find(x => x.id === +el.dataset.id);
+        const ev = calEvents.find(x => x.id === +el.dataset.id);
         if (ev) eventModal(ev);
+        else if (target) eventModal(target); // event outside the loaded window
         else toast('请在日历中找到该日程');
-      }, 300);
+      }, 350);
     });
     if (box) bind('#contactEvents');
     if (big) bind('#bigEvents');
@@ -2078,15 +2086,26 @@
     $('#calDayList').innerHTML = evs.length ? evs.map(e => {
       const st = e._start || e.starts_at, en = e._end || e.ends_at;
       const time = e.all_day ? '全天' : (e.rrule ? st.slice(11, 16) : st.slice(11, 16) + '–' + en.slice(11, 16));
-      const names = (e.contact_uids || '').split(',').filter(Boolean).map(u => calNames[u] || u.slice(0, 6));
+      const names = (e.contact_uids || '').split(',').filter(Boolean).map(u => ({ uid: u, name: calNames[u] || u.slice(0, 6) }));
+      const namesHtml = names.length
+        ? `<div class="ce-names">👤 ${names.map(n => `<a href="#" class="ce-person" data-cuid="${esc(n.uid)}">${esc(n.name)}</a>`).join('、')}</div>`
+        : '';
       return `<div class="cal-event" data-id="${e.id}">
         <div class="ce-top"><b>${esc(e.title)}</b><span class="ce-time">${time}</span></div>
         ${e.rrule ? `<div class="ce-recur">🔁 ${esc(rruleLabel(e.rrule))}</div>` : ''}
         ${e.location ? `<div class="ce-meta">⌖ ${esc(e.location)}</div>` : ''}
-        ${names.length ? `<div class="ce-names">👤 ${names.map(esc).join('、')}</div>` : ''}
+        ${namesHtml}
         <div class="ce-actions"><a href="#" class="ce-edit">编辑</a><a href="#" class="ce-del" style="color:var(--red)">删除</a></div>
       </div>`;
     }).join('') : '<div class="muted">这一天没有日程</div>';
+    $$('#calDayList .ce-person').forEach(a => a.onclick = async e => {
+      e.preventDefault();
+      try {
+        const { ok, data } = await api('contacts.php?action=find&uid=' + encodeURIComponent(a.dataset.cuid));
+        if (ok && data.id) { switchTab('contacts'); openContact(data.id); }
+        else toast('联系人已不在通讯录');
+      } catch (_) { toast('打开失败'); }
+    });
     $$('#calDayList .ce-edit').forEach(a => a.onclick = e => { e.preventDefault(); eventModal(calEvents.find(x => x.id === +a.closest('.cal-event').dataset.id)); });
     $$('#calDayList .ce-del').forEach(a => a.onclick = async e => {
       e.preventDefault();
