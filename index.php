@@ -44,7 +44,7 @@ $logged = !empty($_SESSION['uid']);
       <button class="tab" data-tab="timeline">动态</button>
       <button class="tab" data-tab="calendar">日历日程</button>
     </nav>
-    <div class="user-box"><span id="userName"></span><button id="settingsBtn" class="icon-btn" title="设置">⚙</button><button id="logoutBtn" class="icon-btn" title="退出">⏻</button></div>
+    <div class="user-box"><a href="/" class="mode-switch" title="切换到功能完整版（含头像/农历）">完整版 ↗</a><span id="userName"></span><button id="settingsBtn" class="icon-btn" title="设置">⚙</button><button id="logoutBtn" class="icon-btn" title="退出">⏻</button></div>
   </header>
 
   <!-- CONTACTS -->
@@ -154,7 +154,7 @@ $logged = !empty($_SESSION['uid']);
 
 <div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
-<script src="assets/lunar.js?v=<?= filemtime(__DIR__ . '/assets/lunar.js') ?>"></script>
+<!-- LITE build: lunar.js intentionally omitted -->
 <script src="assets/app.js?v=<?= filemtime(__DIR__ . '/assets/app.js') ?>"></script>
 </body>
 </html>

@@ -536,3 +536,7 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .cal-lunar.lk-month{color:var(--gold-dim)}
 .cal-cell.today .cal-lunar{color:#c9c4d6}
 @media(max-width:900px){.cal-cell{min-height:64px}.cal-lunar{font-size:9px}}
+
+/* ===== lite build: mode switch ===== */
+.mode-switch{display:inline-block;margin-right:10px;padding:4px 10px;border:1px solid var(--gold-dim);border-radius:7px;color:var(--gold2);font-size:12px;text-decoration:none;white-space:nowrap}
+.mode-switch:hover{border-color:var(--gold);background:rgba(212,175,55,.1)}

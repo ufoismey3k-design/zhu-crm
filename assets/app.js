@@ -1,5 +1,8 @@
-/* Zhu CRM front-end — black & gold */
+/* Zhu CRM front-end — black & gold — LITE branch (no photos, no lunar) */
 (() => {
+  // LITE branch: skip all photo requests and lunar work entirely. One switch,
+  // so the two branches stay easy to diff and re-sync.
+  const LITE = true;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   let me = null;
@@ -248,6 +251,7 @@
 
   // Convert one birthday record to the next occurrence's solar date + label.
   function nextBirthday(b, today) {
+    if (LITE && b.type === 'lunar') return null; // no lunar conversion in lite build
     let mo, da, leap = false, kind = 'solar';
     if (b.type === 'lunar') {
       const m = String(b.lunar).match(/^(\d{1,2})-(\d{1,2})(闰)?$/);
@@ -321,7 +325,7 @@
     }
     bar.innerHTML = `<div class="star-bar-title">✦ 星标置顶 · 重要的人</div><div class="star-mini-grid">` +
       items.map(c => {
-        const photo = c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
+        const photo = !LITE && c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
         return `<div class="contact-card is-star star-mini" data-id="${c.id}" data-uid="${esc(c.uid)}" title="打开 ${esc(c.name)}">
           ${photo}<div class="cc-shade"></div>
           <div class="cc-crown">${starSvg('sb' + c.id)}</div>
@@ -406,7 +410,7 @@
       const tel = c.tel[0]?.number || '';
       const vis = c.visibility === 'shared' ? '<span class="badge shared">公</span>' : '';
       const starCrown = c.starred ? `<div class="cc-crown">${starSvg('card' + c.id)}</div>` : '';
-      const photo = c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
+      const photo = !LITE && c.has_photo ? `<img class="cc-photo" src="${photoUrl(c.uid)}" alt="" loading="lazy" onload="this.closest('.contact-card').classList.add('has-photo')" onerror="this.remove()">` : '';
       return `<div class="contact-card ${c.starred ? 'is-star' : ''}" data-id="${c.id}" data-uid="${esc(c.uid)}">
         ${photo}
         <div class="cc-shade"></div>
@@ -564,9 +568,9 @@
 
     // Hero photo uses the SAME url as list cards (no cache-busting timestamp),
     // so it reuses the browser cache instantly instead of re-downloading.
-    const heroPhoto = c.has_photo ? `<img class="d-hero-photo" src="${photoUrl(c.uid)}" alt="" onerror="this.remove()"><div class="d-hero-fade"></div>` : '';
+    const heroPhoto = (!LITE && c.has_photo) ? `<img class="d-hero-photo" src="${photoUrl(c.uid)}" alt="" onerror="this.remove()"><div class="d-hero-fade"></div>` : '';
     const hero = `
-      <div class="d-hero ${c.has_photo ? 'has-photo' : ''}">
+      <div class="d-hero ${(!LITE && c.has_photo) ? 'has-photo' : ''}">
         ${heroPhoto}
         <div class="d-hero-inner">
         <div class="d-avatar" id="dAvatar">${esc(initial(c.name))}</div>
@@ -1125,7 +1129,7 @@
     $('#modalBox').innerHTML = `
       <button class="drawer-close" id="bigClose">×</button>
       <div class="big-edit-head">
-        <img class="big-avatar" src="${photoUrl(c.uid)}" alt="" onerror="this.style.display='none'">
+        ${LITE ? '' : `<img class="big-avatar" src="${photoUrl(c.uid)}" alt="" onerror="this.style.display='none'">`}
         <div><h2>${esc(c.name)}</h2><p class="muted">详尽编辑 · 资料会同步到手机通讯录</p></div>
       </div>
       <div class="big-edit-grid">
@@ -1879,6 +1883,7 @@
 
   // Short lunar label for a calendar cell: festival > solar term > lunar day.
   function lunarCellLabel(y, m, d) {
+    if (LITE) return null; // no lunar.js in lite build
     try {
       const lu = Solar.fromYmd(y, m + 1, d).getLunar();
       const fests = lu.getFestivals();
