@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-21
+
+### 头像来源多样化 + 上传失败修复
+
+- 「📷 照片」由裸 file input 换成来源选择器：本地上传 / 网络粘贴（URL 服务端下载 + Ctrl+V 剪贴板图片 + 拖放）/ 生成头像（canvas 首字母·几何·光环三风格，零依赖零外链）。所有来源统一进同一个裁剪控件（拖动 + 缩放），裁剪后走同一条上传通道。
+- 生成器刻意不引第三方库：项目主打小美精，改用几十行自托管 canvas；想用 DiceBear 之类现成项目，把它的 png 链接贴进「网络粘贴」即可（`action=proxy` 负责下载）。
+- 后端 `photo.php` 去重：图片解码/EXIF/缩放/编码抽成 `image_normalize()`，写 vCard + 镜像抽成 `photo_save()`；`action=fetch` 改为 `action=proxy` 只返回预览 data URL，不直接写库。
+- 修复上传失败的几个隐患：`mirror_refresh_card` 在事务提交后抛错会触发无事务 `rollBack` 导致 500 HTML（前端吞成「上传失败」）；改为 best-effort 并回传 `vcard_error`。前端不再用 `.then(x=>x.json()).catch(()=>({}))` 吞错，显示具体错误与 HTTP 状态。裁剪由 mouse 事件改 pointer 事件，手机可拖；大图 dataURL 不再插进 innerHTML。
+- 网络粘贴新增 SSRF 防护：`host_is_public()` 拒绝回环/私有/链路本地地址，重定向逐跳校验，限制协议与端口，开启 TLS 校验。
+
 ## 2026-12-19（续 23）
 
 ### 本地内存索引搜索（渐进增强，不影响现有体验）

@@ -578,7 +578,7 @@
         <div class="d-hero-actions">
           <button class="btn-sm" id="editBtn">${edit ? '✕ 取消编辑' : '✎ 编辑资料'}</button>
           ${!edit ? `<button class="btn-sm" id="expandBtn">⤢ 放大</button>` : ''}
-          <label class="btn-sm upload-label">📷 照片<input type="file" id="photoInput" accept="image/*" hidden></label>
+          <button class="btn-sm" id="photoBtn">📷 照片</button>
           ${!edit ? `<button class="btn-sm" id="shareBtn" title="共享到公共联系人池">⇄ 共享</button><button class="btn-sm" id="mergeBtn" title="把其他人合并进这个联系人">⊕ 合并</button><button class="btn-sm" id="delContactBtn" style="color:var(--red)">✕ 删除</button>` : ''}
         </div>
         </div>
@@ -799,11 +799,7 @@
       $$('.rep-row .r-del, .rep-block .r-del').forEach(x => x.onclick = () => { x.closest('.rep-row, .rep-block').remove(); markDirty(); });
     }
     bindRowDeletes();
-    $('#photoInput').onchange = e => {
-      const file = e.target.files[0]; if (!file) return;
-      e.target.value = '';
-      openPhotoCrop(file, c);
-    };
+    $('#photoBtn').onclick = () => openPhotoPicker(c);
     $('#editForm').onsubmit = async (e) => { e.preventDefault(); await submitEdit(c); };
     // any field edit marks the drawer dirty
     $('#editForm').addEventListener('input', markDirty);
@@ -1040,11 +1036,7 @@
       const r = await del('data.php?action=interactions', { id: +a.dataset.id });
       if (r.ok) { invalidateIndex(); toast('已删除'); openContact(c.id, true); }
     });
-    $('#photoInput').onchange = e => {
-      const file = e.target.files[0]; if (!file) return;
-      e.target.value = '';
-      openPhotoCrop(file, c);
-    };
+    $('#photoBtn').onclick = () => openPhotoPicker(c);
     if ($('#expandBtn')) $('#expandBtn').onclick = () => openBig(c);
     // attachments (reuse data prefetched in openContact when available)
     const pf = drawerPrefetch && drawerPrefetch.uid === c.uid ? drawerPrefetch.files : null;
@@ -1366,66 +1358,227 @@
     render();
   }
 
-  // ---------- photo crop (canvas, square avatar) ----------
-  function openPhotoCrop(file, c) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const SIZE = 320;
-        $('#modalBox').className = 'modal modal-crop';
-        $('#modalBox').innerHTML = `
-          <h3>◈ 设置头像</h3>
-          <p class="muted" style="margin-bottom:12px">拖动图片、用滑块缩放，选好圆形/方形头像的范围</p>
-          <div class="crop-stage" id="cropStage">
-            <img id="cropImg" src="${img.src}" draggable="false">
-          </div>
-          <div class="crop-row"><span>缩放</span><input type="range" id="cropZoom" min="100" max="300" value="100"></div>
-          <div class="modal-actions">
-            <button class="btn-sm" id="cropCancel">取消</button>
-            <button class="btn-gold" id="cropOk" style="width:auto">确定并上传</button>
-          </div>`;
-        $('#modalMask').hidden = false;
-        const stage = $('#cropStage'), ci = $('#cropImg'), zoom = $('#cropZoom');
-        let scale = 1, ox = 0, oy = 0;
-        // base scale so the image covers the square
-        const base = Math.max(SIZE / img.width, SIZE / img.height);
-        const draw = () => {
-          const w = img.width * base * scale, h = img.height * base * scale;
-          ci.style.width = w + 'px'; ci.style.height = h + 'px';
-          const minX = SIZE - w, minY = SIZE - h;
-          ox = Math.min(0, Math.max(minX, ox)); oy = Math.min(0, Math.max(minY, oy));
-          ci.style.transform = `translate(${ox}px,${oy}px)`;
-        };
-        draw();
-        zoom.oninput = () => { scale = +zoom.value / 100; draw(); };
-        let drag = null;
-        ci.addEventListener('mousedown', e => { drag = { x: e.clientX - ox, y: e.clientY - oy }; e.preventDefault(); });
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-        function onMove(e) { if (!drag) return; ox = e.clientX - drag.x; oy = e.clientY - drag.y; draw(); }
-        function onUp() { drag = null; }
-        const cleanup = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
-        $('#cropCancel').onclick = () => { cleanup(); $('#modalMask').hidden = true; $('#modalBox').className = 'modal'; };
-        $('#cropOk').onclick = async () => {
-          cleanup();
-          const cv = document.createElement('canvas'); cv.width = SIZE; cv.height = SIZE;
-          const ctx = cv.getContext('2d');
-          const w = img.width * base * scale, h = img.height * base * scale;
-          ctx.drawImage(img, ox, oy, w, h);
-          cv.toBlob(async (blob) => {
-            if (!blob) { toast('裁剪失败'); return; }
-            $('#modalMask').hidden = true; $('#modalBox').className = 'modal';
-            const fd = new FormData(); fd.append('uid', c.uid); fd.append('file', blob, 'avatar.jpg');
-            const r = await fetch('api/photo.php', { method: 'POST', credentials: 'same-origin', body: fd }).then(x => x.json()).catch(() => ({}));
-            if (r.ok) { toast(r.note || '头像已更新'); currentContact.etag = r.etag || currentContact.etag; afterPhoto(); }
-            else toast(r.error || '上传失败');
-          }, 'image/jpeg', 0.9);
-        };
-      };
-      img.onerror = () => toast('图片读取失败');
+  // ---------- photo sources: local file / network paste / generated avatar ----------
+  let photoPickerCleanup = null;
+  function closePhotoModal() {
+    if (photoPickerCleanup) { photoPickerCleanup(); photoPickerCleanup = null; }
+    $('#modalMask').hidden = true;
+    $('#modalBox').className = 'modal';
+  }
+
+  const AVATAR_STYLES = [['initial', '首字母'], ['geo', '几何'], ['rings', '光环']];
+  function hashSeed(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  // Tiny self-contained generator (initial / mirrored mosaic / rings): no library, no network.
+  function makeAvatar(style, seed) {
+    const S = 512, cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const ctx = cv.getContext('2d');
+    let h = hashSeed(seed || 'zhu');
+    const rnd = () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
+    const g = ctx.createLinearGradient(0, 0, S, S);
+    g.addColorStop(0, '#14141e'); g.addColorStop(1, '#2a2210');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+    const gold = ['#d4af37', '#e8c25a', '#fff3c4', '#8a6d1f'];
+    if (style === 'initial') {
+      ctx.strokeStyle = 'rgba(212,175,55,.35)'; ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.arc(S / 2, S / 2, 220, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = 'bold 300px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = gold[Math.floor(rnd() * 3)];
+      ctx.fillText((seed || '祝').trim().charAt(0), S / 2, S / 2 + 12);
+    } else if (style === 'geo') {
+      const cell = S / 5;
+      for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) {
+        if (rnd() > .52) continue;
+        ctx.fillStyle = gold[Math.floor(rnd() * gold.length)];
+        ctx.globalAlpha = .55 + rnd() * .45;
+        ctx.fillRect(x * cell, y * cell, cell, cell);
+        if (x < 2) ctx.fillRect((4 - x) * cell, y * cell, cell, cell);
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        ctx.arc(S / 2, S / 2, 40 + i * 34, rnd() * 6, rnd() * 6 + Math.PI * 1.4);
+        ctx.strokeStyle = gold[i % gold.length];
+        ctx.lineWidth = 6 + rnd() * 14;
+        ctx.globalAlpha = .35 + rnd() * .6;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    return cv.toDataURL('image/png');
+  }
+
+  function openPhotoPicker(c) {
+    const seed0 = c.name || c.uid || 'zhu';
+    let avStyle = 'initial';
+    $('#modalBox').className = 'modal modal-avpick';
+    $('#modalBox').innerHTML = `
+      <h3>◈ 设置头像</h3>
+      <p class="muted" style="margin-bottom:14px">选一种来源，之后都能拖动 / 缩放裁剪</p>
+      <div class="av-tabs">
+        <button class="av-tab active" data-src="file">本地上传</button>
+        <button class="av-tab" data-src="net">网络粘贴</button>
+        <button class="av-tab" data-src="gen">生成头像</button>
+      </div>
+      <div class="av-pane" data-pane="file">
+        <label class="btn-gold av-file">选择照片<input type="file" id="avFile" accept="image/*" hidden></label>
+        <div class="av-drop" id="avDrop">把图片拖到这里，或按 Ctrl+V 粘贴剪贴板图片</div>
+      </div>
+      <div class="av-pane" data-pane="net" hidden>
+        <label class="field"><span>图片网址</span><input id="avUrl" placeholder="https://..."></label>
+        <button class="btn-sm" id="avFetch">下载并裁剪</button>
+        <p class="muted av-hint">服务端下载后同样进入裁剪（绕开跨域）。生成头像站的 png 链接也可以直接贴这里。</p>
+        <button class="btn-sm" id="avPaste">粘贴剪贴板图片</button>
+        <p class="muted av-hint">剪贴板里有图片时，直接 Ctrl+V 即可。</p>
+      </div>
+      <div class="av-pane" data-pane="gen" hidden>
+        <div class="av-styles" id="avStyles"></div>
+        <label class="field"><span>种子（决定图案，默认用姓名）</span><input id="avSeed" value="${esc(seed0)}"></label>
+        <button class="btn-sm" id="avGen">生成并裁剪</button>
+        <p class="muted av-hint">纯前端 canvas 生成，零依赖、不上传任何数据。</p>
+      </div>
+      <div class="modal-actions"><button class="btn-sm" id="avCancel">取消</button></div>`;
+    $('#modalMask').hidden = false;
+
+    const show = s => $$('.av-pane').forEach(p => p.hidden = p.dataset.pane !== s);
+    $$('.av-tab').forEach(t => t.onclick = () => {
+      $$('.av-tab').forEach(x => x.classList.toggle('active', x === t)); show(t.dataset.src);
+    });
+    const renderStyles = seed => {
+      $('#avStyles').innerHTML = AVATAR_STYLES.map(([k, l]) =>
+        `<button class="av-style ${k === avStyle ? 'active' : ''}" data-style="${k}"><img src="${makeAvatar(k, seed)}" alt=""><span>${l}</span></button>`).join('');
+      $$('.av-style').forEach(b => b.onclick = () => { avStyle = b.dataset.style; renderStyles($('#avSeed').value.trim() || seed0); });
     };
-    reader.readAsDataURL(file);
+    renderStyles(seed0);
+    $('#avCancel').onclick = closePhotoModal;
+    $('#avFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openPhotoCrop(f, c); };
+    $('#avFetch').onclick = async () => {
+      const url = $('#avUrl').value.trim();
+      if (!url) { toast('请填入图片网址'); return; }
+      const btn = $('#avFetch'); btn.disabled = true; btn.textContent = '下载中…';
+      const { ok, data } = await post('photo.php?action=proxy', { url });
+      btn.disabled = false; btn.textContent = '下载并裁剪';
+      if (!ok || !data.ok) { toast((data && data.error) || '下载失败'); return; }
+      openPhotoCrop(data.data, c);
+    };
+    $('#avPaste').onclick = async () => {
+      try {
+        for (const it of await navigator.clipboard.read()) {
+          const t = it.types.find(x => x.startsWith('image/'));
+          if (t) { openPhotoCrop(await it.getType(t), c); return; }
+        }
+        toast('剪贴板里没有图片，可直接 Ctrl+V');
+      } catch { toast('无法读取剪贴板，请用 Ctrl+V 粘贴'); }
+    };
+    $('#avSeed').oninput = () => renderStyles($('#avSeed').value.trim() || seed0);
+    $('#avGen').onclick = () => openPhotoCrop(makeAvatar(avStyle, $('#avSeed').value.trim() || seed0), c);
+
+    const onPaste = e => {
+      const img = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+      if (img) { const f = img.getAsFile(); if (f) { e.preventDefault(); openPhotoCrop(f, c); return; } }
+      const txt = (e.clipboardData?.getData('text') || '').trim();
+      if (/^https?:\/\/\S+$/i.test(txt) && $('#avUrl')) {
+        $('#avUrl').value = txt; show('net');
+        $$('.av-tab').forEach(x => x.classList.toggle('active', x.dataset.src === 'net'));
+        toast('网址已填入');
+      }
+    };
+    const onOver = e => { e.preventDefault(); $('#avDrop')?.classList.add('over'); };
+    const onLeave = () => $('#avDrop')?.classList.remove('over');
+    const onDrop = e => {
+      e.preventDefault(); onLeave();
+      const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
+      if (f) openPhotoCrop(f, c);
+    };
+    const box = $('#modalBox');
+    document.addEventListener('paste', onPaste);
+    box.addEventListener('dragover', onOver); box.addEventListener('dragleave', onLeave); box.addEventListener('drop', onDrop);
+    photoPickerCleanup = () => {
+      document.removeEventListener('paste', onPaste);
+      box.removeEventListener('dragover', onOver); box.removeEventListener('dragleave', onLeave); box.removeEventListener('drop', onDrop);
+    };
+  }
+
+  // ---------- photo crop (canvas, square avatar) — shared by every source ----------
+  function openPhotoCrop(source, c) {
+    if (photoPickerCleanup) { photoPickerCleanup(); photoPickerCleanup = null; }
+    const load = src => {
+      const img = new Image();
+      img.onload = () => renderPhotoCrop(img, c);
+      img.onerror = () => toast('图片读取失败');
+      img.src = src;
+    };
+    if (typeof source === 'string') load(source);
+    else {
+      const reader = new FileReader();
+      reader.onload = () => load(String(reader.result));
+      reader.onerror = () => toast('图片读取失败');
+      reader.readAsDataURL(source);
+    }
+  }
+  function renderPhotoCrop(img, c) {
+    const SIZE = 320;
+    $('#modalBox').className = 'modal modal-crop';
+    $('#modalBox').innerHTML = `
+      <h3>◈ 设置头像</h3>
+      <p class="muted" style="margin-bottom:12px">拖动图片、用滑块缩放，选好圆形/方形头像的范围</p>
+      <div class="crop-stage" id="cropStage"><img id="cropImg" draggable="false"></div>
+      <div class="crop-row"><span>缩放</span><input type="range" id="cropZoom" min="100" max="300" value="100"></div>
+      <div class="modal-actions">
+        <button class="btn-sm" id="cropCancel">取消</button>
+        <button class="btn-gold" id="cropOk" style="width:auto">确定并上传</button>
+      </div>`;
+    $('#modalMask').hidden = false;
+    const ci = $('#cropImg'), zoom = $('#cropZoom');
+    ci.src = img.src;
+    let scale = 1, ox = 0, oy = 0;
+    const base = Math.max(SIZE / img.width, SIZE / img.height);
+    const draw = () => {
+      const w = img.width * base * scale, h = img.height * base * scale;
+      ci.style.width = w + 'px'; ci.style.height = h + 'px';
+      const minX = SIZE - w, minY = SIZE - h;
+      ox = Math.min(0, Math.max(minX, ox)); oy = Math.min(0, Math.max(minY, oy));
+      ci.style.transform = `translate(${ox}px,${oy}px)`;
+    };
+    draw();
+    zoom.oninput = () => { scale = +zoom.value / 100; draw(); };
+    let drag = null;
+    ci.addEventListener('pointerdown', e => { drag = { x: e.clientX - ox, y: e.clientY - oy }; ci.setPointerCapture(e.pointerId); e.preventDefault(); });
+    ci.addEventListener('pointermove', e => { if (!drag) return; ox = e.clientX - drag.x; oy = e.clientY - drag.y; draw(); });
+    ci.addEventListener('pointerup', () => drag = null);
+    ci.addEventListener('pointercancel', () => drag = null);
+    $('#cropCancel').onclick = closePhotoModal;
+    $('#cropOk').onclick = async () => {
+      const cv = document.createElement('canvas'); cv.width = SIZE; cv.height = SIZE;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, ox, oy, img.width * base * scale, img.height * base * scale);
+      cv.toBlob(async (blob) => {
+        if (!blob) { toast('裁剪失败'); return; }
+        const btn = $('#cropOk'); btn.disabled = true; btn.textContent = '上传中…';
+        const fd = new FormData(); fd.append('uid', c.uid); fd.append('file', blob, 'avatar.jpg');
+        let r = null, status = 0;
+        try {
+          const resp = await fetch('api/photo.php', { method: 'POST', credentials: 'same-origin', body: fd });
+          status = resp.status;
+          r = await resp.json().catch(() => null);
+        } catch { toast('上传失败：网络错误'); btn.disabled = false; btn.textContent = '确定并上传'; return; }
+        if (r && r.ok) {
+          closePhotoModal();
+          toast(r.note || '头像已更新');
+          currentContact.etag = r.etag || currentContact.etag;
+          afterPhoto();
+        } else {
+          toast((r && r.error) || ('上传失败（HTTP ' + status + '），请查看 PHP 错误日志'));
+          btn.disabled = false; btn.textContent = '确定并上传';
+        }
+      }, 'image/jpeg', 0.9);
+    };
   }
   function afterPhoto() {
     photoCacheVer = String(Date.now()); // bust cache only after a real upload
