@@ -6,6 +6,30 @@ $u = require_user();
 
 $action = $_GET['action'] ?? 'list';
 
+// Canonical plate form: uppercase, drop separators (· • . spaces -)
+function normalize_plate(string $s): string {
+    $s = strtoupper(trim($s));
+    return str_replace(['·', '•', '．', '.', ' ', '　', '-'], '', $s);
+}
+
+// Detect Chinese license plates written inline in NOTE text (bare form common).
+// Pattern: province char + issuing letter + optional separator + 5~6 alnum seq.
+// Guards: not a full province name (北京/上海...), seq must contain a digit.
+function detect_plates_in_text(string $text): array {
+    $prov = '京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新';
+    // Negative lookbehind avoids matching the tail of a full province name or a longer token.
+    $re = '/(?<![A-Za-z0-9北上天重内黑辽吉宁新西甘青川贵云陕西湖])([' . $prov . '])([A-Z])([·•．.\s]?)([0-9A-Z]{5,6})(?![A-Za-z0-9])/u';
+    if (!preg_match_all($re, $text, $ms, PREG_SET_ORDER)) return [];
+    $out = [];
+    foreach ($ms as $m) {
+        $seq = $m[4];
+        if (!preg_match('/[0-9]/', $seq)) continue; // pure letters -> not a plate
+        $plate = normalize_plate($m[1] . $m[2] . $seq);
+        if (!in_array($plate, $out, true)) $out[] = $plate;
+    }
+    return $out;
+}
+
 // Normalize license plates: JSON array of {plate,note}
 function decode_plates(?string $raw): array {
     $d = json_decode((string)$raw, true);
@@ -15,7 +39,7 @@ function decode_plates(?string $raw): array {
         if (!is_array($p)) continue;
         $plate = trim((string)($p['plate'] ?? ''));
         if ($plate === '') continue;
-        $out[] = ['plate' => mb_substr($plate, 0, 32), 'note' => mb_substr((string)($p['note'] ?? ''), 0, 64)];
+        $out[] = ['plate' => mb_substr(normalize_plate($plate), 0, 32), 'note' => mb_substr((string)($p['note'] ?? ''), 0, 64)];
     }
     return $out;
 }
@@ -316,13 +340,22 @@ if ($action === 'get') {
     $c['bday_type']  = $m['bday_type'] ?? 'solar';
     $c['lunar_bday'] = $m['lunar_bday'] ?? '';
     $c['plates'] = decode_plates($m['plates'] ?? null);
-    // vCard NOTE carries plates for phone sync; strip those lines here so the
-    // editor shows only the real memo (avoids re-appending plates on next save).
-    if (!empty($c['plates'])) {
-        $lines = preg_split('/\r?\n/', (string)($c['note'] ?? ''));
-        $kept = array_values(array_filter($lines, fn($ln) => strpos(trim($ln), '车牌 ') !== 0));
-        $c['note'] = implode("\n", $kept);
+    $noteRaw = (string)($c['note'] ?? '');
+    // vCard NOTE carries plates for phone sync; strip those system-written lines
+    // so the editor shows only the real memo (avoids re-appending on next save).
+    $lines = preg_split('/\r?\n/', $noteRaw);
+    $kept = array_values(array_filter($lines, fn($ln) => strpos(trim($ln), '车牌 ') !== 0));
+    $noteUserPart = implode("\n", $kept);
+    // Reverse-sync: detect bare plates typed into NOTE (e.g. on the phone) and
+    // merge them into the structured plate list. Original note text is preserved.
+    $known = array_map(fn($p) => normalize_plate($p['plate']), $c['plates']);
+    foreach (detect_plates_in_text($noteUserPart) as $detected) {
+        if (!in_array($detected, $known, true)) {
+            $c['plates'][] = ['plate' => $detected, 'note' => '备注识别'];
+            $known[] = $detected;
+        }
     }
+    $c['note'] = $noteUserPart; // editor sees pure memo; original note text is never overwritten on save
 
     $st = db()->prepare('SELECT i.*, u.displayname AS author FROM interactions i JOIN users u ON u.id=i.author_id WHERE i.uid=? ORDER BY i.happened_at DESC');
     $st->execute([$c['uid']]);
