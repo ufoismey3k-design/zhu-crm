@@ -139,8 +139,20 @@ foreach (($in['related'] ?? []) as $r) {
 }
 // Website
 addLine($out, 'URL', '', (string)($in['url'] ?? ''));
-// Note
-addLine($out, 'NOTE', '', (string)($in['note'] ?? ''));
+// Note — append license plates so phone contacts show them (structured copy goes to contact_meta)
+$noteText = (string)($in['note'] ?? '');
+$plateLines = [];
+foreach (($in['plates'] ?? []) as $p) {
+    if (!is_array($p)) continue;
+    $plate = trim((string)($p['plate'] ?? ''));
+    if ($plate === '') continue;
+    $pnote = trim((string)($p['note'] ?? ''));
+    $plateLines[] = '车牌 ' . $plate . ($pnote !== '' ? '（' . $pnote . '）' : '');
+}
+if ($plateLines) {
+    $noteText = $noteText !== '' ? $noteText . "\n" . implode("\n", $plateLines) : implode("\n", $plateLines);
+}
+addLine($out, 'NOTE', '', $noteText);
 // Photo (base64 data URL or raw base64)
 $photo = (string)($in['photo'] ?? '');
 if ($photo !== '') {
@@ -181,4 +193,23 @@ try {
     json_out(['error' => 'db error: ' . $e->getMessage()], 500);
 }
 $newUid = mirror_refresh_card($id); // refresh list mirror immediately after full save
+
+// Store plates structurally in contact_meta (web-only structured copy; phone has them in NOTE).
+if (array_key_exists('plates', $in)) {
+    $cleanPlates = [];
+    foreach (($in['plates'] ?? []) as $p) {
+        if (!is_array($p)) continue;
+        $plate = trim((string)($p['plate'] ?? ''));
+        if ($plate === '') continue;
+        $cleanPlates[] = [
+            'plate' => mb_substr($plate, 0, 32),
+            'note'  => mb_substr(trim((string)($p['note'] ?? '')), 0, 64),
+        ];
+    }
+    $platesJson = $cleanPlates ? json_encode($cleanPlates, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null;
+    $owner = (int)($u['id'] ?? 0);
+    $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, plates) VALUES (?,?,?) ON DUPLICATE KEY UPDATE plates=VALUES(plates)');
+    $st->execute([$newUid, $owner, $platesJson]);
+}
+
 json_out(['ok' => true, 'etag' => $etag, 'fields' => count($out), 'uid' => $newUid]);

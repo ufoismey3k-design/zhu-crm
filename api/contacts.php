@@ -6,6 +6,20 @@ $u = require_user();
 
 $action = $_GET['action'] ?? 'list';
 
+// Normalize license plates: JSON array of {plate,note}
+function decode_plates(?string $raw): array {
+    $d = json_decode((string)$raw, true);
+    if (!is_array($d)) return [];
+    $out = [];
+    foreach ($d as $p) {
+        if (!is_array($p)) continue;
+        $plate = trim((string)($p['plate'] ?? ''));
+        if ($plate === '') continue;
+        $out[] = ['plate' => mb_substr($plate, 0, 32), 'note' => mb_substr((string)($p['note'] ?? ''), 0, 64)];
+    }
+    return $out;
+}
+
 // Normalize private memo: JSON array of {label,text}, or legacy plain text -> one block
 function decode_notes(?string $raw, ?string $legacy = null): array {
     $raw = (string)$raw;
@@ -301,6 +315,14 @@ if ($action === 'get') {
     $c['note_blocks'] = decode_notes($m['note_blocks'] ?? null, $m['note'] ?? null);
     $c['bday_type']  = $m['bday_type'] ?? 'solar';
     $c['lunar_bday'] = $m['lunar_bday'] ?? '';
+    $c['plates'] = decode_plates($m['plates'] ?? null);
+    // vCard NOTE carries plates for phone sync; strip those lines here so the
+    // editor shows only the real memo (avoids re-appending plates on next save).
+    if (!empty($c['plates'])) {
+        $lines = preg_split('/\r?\n/', (string)($c['note'] ?? ''));
+        $kept = array_values(array_filter($lines, fn($ln) => strpos(trim($ln), '车牌 ') !== 0));
+        $c['note'] = implode("\n", $kept);
+    }
 
     $st = db()->prepare('SELECT i.*, u.displayname AS author FROM interactions i JOIN users u ON u.id=i.author_id WHERE i.uid=? ORDER BY i.happened_at DESC');
     $st->execute([$c['uid']]);

@@ -564,8 +564,9 @@
         ${(c.bday_type === 'lunar') ? (c.lunar_bday ? `<div class="d-info-row"><span class="ic">◷</span><span>${esc(lunarBdayText(c.lunar_bday))} <span class="muted">· 农历</span></span></div>` : '') : (c.bday ? `<div class="d-info-row"><span class="ic">◷</span><span>生日 ${esc(c.bday)} <span class="muted">· 新历</span></span></div>` : '')}
         ${(c.related || []).map(r => `<div class="d-info-row"><span class="ic">⚭</span><span>${esc(typeLabel(REL_TYPES, r.type))} · ${esc(r.name)}</span></div>`).join('')}
         ${c.url ? `<div class="d-info-row"><span class="ic">↗</span><span>${esc(c.url)}</span></div>` : ''}
+        ${(c.plates || []).map(p => `<div class="d-info-row"><span class="ic">🚗</span><span><b>${esc(p.plate)}</b>${p.note ? ` <span class="muted">· ${esc(p.note)}</span>` : ''}</span></div>`).join('')}
         ${c.note ? `<div class="d-info-row"><span class="ic">▤</span><span style="white-space:pre-wrap">${esc(c.note)}</span></div>` : ''}
-        ${(!c.org && !c.title && !c.tel.length && !c.email.length && !(c.addresses||[]).length && !c.bday && !c.lunar_bday && !c.note) ? '<div class="muted">暂无资料，点「编辑资料」补充</div>' : ''}
+        ${(!c.org && !c.title && !c.tel.length && !c.email.length && !(c.addresses||[]).length && !c.bday && !c.lunar_bday && !c.note && !(c.plates||[]).length) ? '<div class="muted">暂无资料，点「编辑资料」补充</div>' : ''}
       </div>`;
     const logs = c.interactions.map(i => `<div class="log-item"><span class="log-kind">${esc(i.kind)}</span>${esc(i.content)}<div class="log-meta">${esc(i.author)} · ${esc(i.happened_at)} <a href="#" class="log-del" data-id="${i.id}" style="color:var(--red);float:right">删除</a></div></div>`).join('') || '<div class="muted">还没有交流记录</div>';
     const deals = c.deals.map(d => `<div class="log-item"><b>${esc(d.title)}</b> <span class="muted">· ${esc(d.kind)}</span>${d.amount ? ` <span style="color:var(--gold2)">¥${d.amount}</span>` : ''}<div class="log-meta">${esc(d.author)} · ${esc(d.created_at)}</div></div>`).join('') || '<div class="muted">暂无</div>';
@@ -672,6 +673,10 @@
         <div id="emailsBox">${(c.emails || []).map((e,i) => emailRow(e,i)).join('')}</div>
       </div>
       <div class="d-sec">
+        <h3>◈ 车牌 <button type="button" class="mini-add" data-add="plates">+ 加车牌</button></h3>
+        <div id="platesBox">${(c.plates || []).map((p,i) => plateRow(p,i)).join('')}</div>
+      </div>
+      <div class="d-sec">
         <h3>◈ 公司与职位</h3>
         <label class="ef"><span>公司</span><input name="org" value="${esc(c.org || '')}"></label>
         <label class="ef"><span>职位</span><input name="title" value="${esc(c.title || '')}"></label>
@@ -751,6 +756,9 @@
   function relatedRow(r, i) {
     return `<div class="rep-row" data-kind="related"><select class="r-type">${opts(REL_TYPES, r.type)}</select><input class="r-val rel-name" autocomplete="off" value="${esc(r.name)}" placeholder="输入姓名自动匹配…"><button type="button" class="r-del">×</button></div>`;
   }
+  function plateRow(p, i) {
+    return `<div class="rep-row" data-kind="plates"><input class="r-val plate-num" value="${esc(p.plate || '')}" placeholder="车牌号，如 京A12345"><input class="plate-note" value="${esc(p.note || '')}" placeholder="备注(选填)" style="max-width:42%"><button type="button" class="r-del">×</button></div>`;
+  }
 
   let logTime = '09:00';
   function initDateSelects() {
@@ -798,7 +806,7 @@
     // add/remove repeatable rows
     $$('.mini-add').forEach(b => b.onclick = () => {
       const kind = b.dataset.add;
-      const map = { phones: () => phoneRow({number:'',type:'CELL'}), emails: () => emailRow({address:'',type:'INTERNET'}), addresses: () => addressRow({type:'HOME'}), ims: () => imRow({value:'',type:'QQ'}), related: () => relatedRow({name:'',type:'SISTER'}) };
+      const map = { phones: () => phoneRow({number:'',type:'CELL'}), emails: () => emailRow({address:'',type:'INTERNET'}), plates: () => plateRow({plate:'',note:''}), addresses: () => addressRow({type:'HOME'}), ims: () => imRow({value:'',type:'QQ'}), related: () => relatedRow({name:'',type:'SISTER'}) };
       $('#' + kind + 'Box').insertAdjacentHTML('beforeend', map[kind]());
       bindRowDeletes();
       markDirty();
@@ -885,6 +893,7 @@
       }),
       ims: collect('ims', row => { const n = row.querySelector('.r-val').value.trim(); return n ? { value: n, type: row.querySelector('.r-type').value } : null; }),
       related: collect('related', row => { const n = row.querySelector('.r-val').value.trim(); return n ? { name: n, type: row.querySelector('.r-type').value } : null; }),
+      plates: collect('plates', row => { const p = row.querySelector('.plate-num')?.value.trim(); return p ? { plate: p, note: (row.querySelector('.plate-note')?.value || '').trim() } : null; }),
     };
     const r = await post('save.php', payload);
     if (r.data && r.data.conflict) {
