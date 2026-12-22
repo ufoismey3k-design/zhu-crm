@@ -87,6 +87,21 @@
       : '二十' + '一二三四五六七八九'[da-21];
     return `农历${leap ? '闰' : ''}${CN_MONTHS[mo-1]}月${dayCn}`;
   }
+  const daysUntil = (ymd, today = new Date()) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd || '')) return null;
+    const t = new Date(today); t.setHours(0,0,0,0);
+    const d = new Date(ymd + 'T00:00:00');
+    return Math.round((d - t) / 86400000);
+  };
+  // Next occurrence of a date label (yearly repeat rolls to this/next year).
+  const nextOccurrence = (item, today = new Date()) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date || '')) return null;
+    if (item.repeat !== 'yearly') return item.date;
+    const md = item.date.slice(4);
+    const y = today.getFullYear();
+    const thisYear = `${y}-${md}`;
+    return daysUntil(thisYear, today) >= 0 ? thisYear : `${y + 1}-${md}`;
+  };
   const relTime = (s) => {
     if (!s) return '';
     const d = new Date(String(s).replace(' ', 'T'));
@@ -290,24 +305,34 @@
   async function loadBirthdays() {
     const bar = $('#birthBar');
     if (!bar) return;
-    const all = calBirths || (await api('contacts.php?action=birthdays')).data?.items || [];
-    calBirths = all;
     const today = new Date(); today.setHours(0,0,0,0);
     const items = [];
-    for (const b of all) {
+    const [bdayRes, metaRes] = await Promise.all([
+      (calBirths ? Promise.resolve({ ok: true, data: { items: calBirths } }) : api('contacts.php?action=birthdays')),
+      api('contacts.php?action=calendar_meta')
+    ]);
+    if (!calBirths && bdayRes.ok) calBirths = (bdayRes.data && bdayRes.data.items) || [];
+    for (const b of (bdayRes.data && bdayRes.data.items) || []) {
       const nb = nextBirthday(b, today);
-      if (nb && nb.days <= 30) items.push({ ...b, ...nb });
+      if (nb && nb.days <= 30) items.push({ id: b.id, name: b.name, days: nb.days, label: nb.label, date: nb.solar, icon: '🎂', kind: 'birthday' });
+    }
+    for (const row of (metaRes.data && metaRes.data.items) || []) {
+      for (const it of row.items) {
+        const days = daysUntil(it.date, today);
+        if (days !== null && days <= 30) items.push({ id: row.id, name: row.name, days, label: it.label, date: it.date, icon: it.kind === 'vehicle' ? '🚗' : '📌', kind: it.kind, repeat: it.repeat || 'once' });
+      }
     }
     items.sort((a,b) => a.days - b.days || a.name.localeCompare(b.name));
+    window.__dueItems = items; // shared with the calendar cell marks
     if (!items.length) {
-      bar.innerHTML = '<div class="birth-empty">未来 30 天没有生日</div>';
+      bar.innerHTML = '<div class="birth-empty">未来 30 天没有生日 / 纪念日 / 车辆到期</div>';
       return;
     }
-    bar.innerHTML = `<div class="birth-title">🎂 即将到来的生日</div><div class="birth-chips">` +
+    bar.innerHTML = `<div class="birth-title">⏰ 即将到来的重要日期</div><div class="birth-chips">` +
       items.map(b => {
         const when = b.days === 0 ? '今天' : b.days === 1 ? '明天' : b.days + ' 天后';
-        const tip = `${b.name} · ${b.label} → ${b.solar}`;
-        return `<button class="birth-chip ${b.days <= 3 ? 'soon' : ''}" data-id="${b.id}" title="${esc(tip)}">${esc(b.name)} <span class="birth-when">${when}</span></button>`;
+        const tip = `${b.name} · ${b.label} → ${b.date}`;
+        return `<button class="birth-chip ${b.days <= 3 ? 'soon' : ''}" data-id="${b.id}" title="${esc(tip)}">${b.icon} ${esc(b.name)} <span class="birth-when">${esc(b.label)} ${when}</span></button>`;
       }).join('') + '</div>';
     $$('#birthBar .birth-chip').forEach(b => b.onclick = () => {
       if (b.dataset.id) openContact(+b.dataset.id);
@@ -568,7 +593,10 @@
         ${(c.bday_type === 'lunar') ? (c.lunar_bday ? `<div class="d-info-row"><span class="ic">◷</span><span>${esc(lunarBdayText(c.lunar_bday))} <span class="muted">· 农历</span></span></div>` : '') : (c.bday ? `<div class="d-info-row"><span class="ic">◷</span><span>生日 ${esc(c.bday)} <span class="muted">· 新历</span></span></div>` : '')}
         ${(c.related || []).map(r => `<div class="d-info-row"><span class="ic">⚭</span><span>${esc(typeLabel(REL_TYPES, r.type))} · ${esc(r.name)}</span></div>`).join('')}
         ${c.url ? `<div class="d-info-row"><span class="ic">↗</span><span>${esc(c.url)}</span></div>` : ''}
-        ${(c.plates || []).map(p => `<div class="d-info-row"><span class="ic">🚗</span><span><b>${esc(p.plate)}</b>${p.note ? ` <span class="muted">· ${esc(p.note)}</span>` : ''}</span></div>`).join('')}
+        ${(c.plates || []).map(p => {
+          const due = [p.inspection_due ? `年检 ${esc(p.inspection_due)}` : '', p.insurance_due ? `保险 ${esc(p.insurance_due)}` : ''].filter(Boolean).join(' · ');
+          return `<div class="d-info-row"><span class="ic">🚗</span><span><b>${esc(p.plate)}</b>${p.note ? ` <span class="muted">· ${esc(p.note)}</span>` : ''}${due ? ` <span class="muted">· ${due}</span>` : ''}</span></div>`;
+        }).join('')}
         ${c.note ? `<div class="d-info-row"><span class="ic">▤</span><span style="white-space:pre-wrap">${esc(c.note)}</span></div>` : ''}
         ${(!c.org && !c.title && !c.tel.length && !c.email.length && !(c.addresses||[]).length && !c.bday && !c.lunar_bday && !c.note && !(c.plates||[]).length) ? '<div class="muted">暂无资料，点「编辑资料」补充</div>' : ''}
       </div>`;
@@ -604,6 +632,19 @@
     } else {
       $('#drawerBody').innerHTML = hero + vcardBlock + `
         <div class="crm-divider"><span>ZHU CRM · 协作信息</span></div>
+        <div class="d-sec">
+          <h3>◈ 重要日期 <span class="muted" style="font-size:11px;font-weight:400">纪念日 / 合同到期 / 保修</span></h3>
+          <div id="importantDatesView">${(c.important_dates || []).map((d, i) => {
+            const next = nextOccurrence(d), days = daysUntil(next);
+            const tag = days === null ? '' : days < 0 ? '已过' : days === 0 ? '今天' : days + ' 天后';
+            return `<div class="d-info-row" data-idx="${i}"><span class="ic">📌</span><span>${esc(d.label)} · ${esc(next || d.date)} <span class="muted">${d.repeat === 'yearly' ? '· 每年' : ''} ${tag}</span></span><button type="button" class="id-remind" data-idx="${i}" title="生成提醒日程">⏰</button></div>`;
+          }).join('') || '<div class="muted">暂无，点「编辑资料」添加</div>'}</div>
+        </div>
+        <div class="d-sec">
+          <h3>◈ 自定义字段 <span class="muted" style="font-size:11px;font-weight:400">点「编辑资料」增删</span></h3>
+          <div id="customFieldsBox">${customFieldsHtml(c)}</div>
+        </div>
+        ${detectedFieldsHtml(c)}
         <div class="d-sec">
           <h3>◈ 分组标签</h3>
           <div class="tag-edit" id="tagEdit">${c.categories.map(t => `<span class="t" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}</div>
@@ -679,6 +720,16 @@
       <div class="d-sec">
         <h3>◈ 车牌 <button type="button" class="mini-add" data-add="plates">+ 加车牌</button></h3>
         <div id="platesBox">${(c.plates || []).map((p,i) => plateRow(p,i)).join('')}</div>
+        <div class="muted" style="font-size:11px;margin-top:4px">到期前 30 天会在首页提醒；点详情页 ⏰ 可生成重复日程（RRULE + VALARM）</div>
+      </div>
+      <div class="d-sec">
+        <h3>◈ 重要日期 <button type="button" class="mini-add" data-add="dates">+ 加日期</button></h3>
+        <div id="datesBox">${(c.important_dates || []).map((d,i) => dateRow(d,i)).join('')}</div>
+      </div>
+      <div class="d-sec">
+        <h3>◈ 自定义字段 <button type="button" class="mini-add" data-add="fields">+ 加字段</button></h3>
+        <div id="fieldsBox">${editFieldsHtml(c)}</div>
+        <div class="muted" style="font-size:11px;margin-top:4px">通用键值存储（contact_fields），以后加字段不用改数据库结构</div>
       </div>
       <div class="d-sec">
         <h3>◈ 公司与职位</h3>
@@ -761,7 +812,30 @@
     return `<div class="rep-row" data-kind="related"><select class="r-type">${opts(REL_TYPES, r.type)}</select><input class="r-val rel-name" autocomplete="off" value="${esc(r.name)}" placeholder="输入姓名自动匹配…"><button type="button" class="r-del">×</button></div>`;
   }
   function plateRow(p, i) {
-    return `<div class="rep-row" data-kind="plates"><input class="r-val plate-num" value="${esc(p.plate || '')}" placeholder="车牌号，如 京A12345"><input class="plate-note" value="${esc(p.note || '')}" placeholder="备注(选填)" style="max-width:42%"><button type="button" class="r-del">×</button></div>`;
+    return `<div class="rep-block" data-kind="plates">
+      <div class="rep-head"><input class="r-val plate-num" value="${esc(p.plate || '')}" placeholder="车牌号，如 京A12345"><input class="plate-note" value="${esc(p.note || '')}" placeholder="备注(选填)"><button type="button" class="r-del">×</button></div>
+      <div class="ef-row"><label class="ef"><span>年检到期</span><input type="date" class="plate-inspection" value="${esc(p.inspection_due || '')}"></label><label class="ef"><span>保险到期</span><input type="date" class="plate-insurance" value="${esc(p.insurance_due || '')}"></label></div>
+    </div>`;
+  }
+  function dateRow(d, i) {
+    return `<div class="rep-row" data-kind="dates"><input class="r-val date-label" value="${esc(d.label || '')}" placeholder="名称，如 结婚纪念日"><input type="date" class="date-value" value="${esc(d.date || '')}"><select class="date-repeat"><option value="once" ${d.repeat !== 'yearly' ? 'selected' : ''}>仅一次</option><option value="yearly" ${d.repeat === 'yearly' ? 'selected' : ''}>每年</option></select><button type="button" class="r-del">×</button></div>`;
+  }
+  function fieldRow(f, i) {
+    return `<div class="rep-row" data-kind="fields"><input class="r-val field-key" value="${esc(f.key || '')}" placeholder="键，如 身份证号"><input class="r-val field-val" value="${esc(f.value || '')}" placeholder="值"><select class="field-scope"><option value="private" ${f.scope !== 'shared' ? 'selected' : ''}>私有</option><option value="shared" ${f.scope === 'shared' ? 'selected' : ''}>共享</option></select><button type="button" class="r-del">×</button></div>`;
+  }
+  function customFieldsHtml(c) {
+    return (c.custom_fields || []).map(f => `<div class="d-info-row"><span class="ic">◈</span><span><b>${esc(f.key)}</b> · ${esc(f.value)} ${f.scope === 'shared' ? '<span class="muted">· 共享</span>' : ''}</span></div>`).join('') || '<div class="muted">暂无自定义字段</div>';
+  }
+  function editFieldsHtml(c) {
+    return (c.custom_fields || []).map(f => fieldRow(f)).join('');
+  }
+  const DETECT_LABELS = { idcard: '身份证号', passport: '护照号', contract: '合同/保单号', wechat: '微信号' };
+  function detectedFieldsHtml(c) {
+    const d = c.detected_fields || {};
+    const entries = Object.entries(d).flatMap(([k, vals]) => (vals || []).map(v => ({ kind: k, value: v })));
+    if (!entries.length) return '';
+    return `<div class="d-sec"><h3>◈ 从备注识别到 <span class="muted" style="font-size:11px;font-weight:400">未写入，点确认加入自定义字段</span></h3>` +
+      entries.map((e, i) => `<div class="d-info-row"><span class="ic">✦</span><span>${esc(DETECT_LABELS[e.kind] || e.kind)}: ${esc(e.value)}</span><button type="button" class="detect-adopt" data-i="${i}">加入</button></div>`).join('') + '</div>';
   }
 
   let logTime = '09:00';
@@ -810,7 +884,7 @@
     // add/remove repeatable rows
     $$('.mini-add').forEach(b => b.onclick = () => {
       const kind = b.dataset.add;
-      const map = { phones: () => phoneRow({number:'',type:'CELL'}), emails: () => emailRow({address:'',type:'INTERNET'}), plates: () => plateRow({plate:'',note:''}), addresses: () => addressRow({type:'HOME'}), ims: () => imRow({value:'',type:'QQ'}), related: () => relatedRow({name:'',type:'SISTER'}) };
+      const map = { phones: () => phoneRow({number:'',type:'CELL'}), emails: () => emailRow({address:'',type:'INTERNET'}), plates: () => plateRow({plate:'',note:''}), addresses: () => addressRow({type:'HOME'}), ims: () => imRow({value:'',type:'QQ'}), related: () => relatedRow({name:'',type:'SISTER'}), dates: () => dateRow({label:'',date:'',repeat:'once'}), fields: () => fieldRow({key:'',value:'',scope:'private'}) };
       $('#' + kind + 'Box').insertAdjacentHTML('beforeend', map[kind]());
       bindRowDeletes();
       markDirty();
@@ -897,7 +971,12 @@
       }),
       ims: collect('ims', row => { const n = row.querySelector('.r-val').value.trim(); return n ? { value: n, type: row.querySelector('.r-type').value } : null; }),
       related: collect('related', row => { const n = row.querySelector('.r-val').value.trim(); return n ? { name: n, type: row.querySelector('.r-type').value } : null; }),
-      plates: collect('plates', row => { const p = row.querySelector('.plate-num')?.value.trim(); return p ? { plate: p, note: (row.querySelector('.plate-note')?.value || '').trim() } : null; }),
+      plates: collect('plates', row => {
+        const p = row.querySelector('.plate-num')?.value.trim();
+        return p ? { plate: p, note: (row.querySelector('.plate-note')?.value || '').trim(),
+          inspection_due: row.querySelector('.plate-inspection')?.value || '',
+          insurance_due: row.querySelector('.plate-insurance')?.value || '' } : null;
+      }),
     };
     const r = await post('save.php', payload);
     if (r.data && r.data.conflict) {
@@ -935,10 +1014,17 @@
       // Save birthday type to contact_meta (lunar is web-only, never touches vCard).
       const btBtn = $('#editForm .bday-type-btn.on');
       const bdayType = btBtn ? btBtn.dataset.bt : 'solar';
+      const importantDates = collect('dates', row => {
+        const label = row.querySelector('.date-label')?.value.trim();
+        const date = row.querySelector('.date-value')?.value;
+        return (label && date) ? { label, date, repeat: row.querySelector('.date-repeat')?.value || 'once' } : null;
+      });
       await post('contacts.php?action=meta', {
         uid: c.uid, bday_type: bdayType,
         lunar_bday: f.elements['lunar_bday']?.value || '',
+        plates: payload.plates, important_dates: importantDates,
       });
+      await saveCustomFields(c);
       invalidateIndex();
       toast('已保存');
       const bigWasOpen = $('#modalBox')?.classList.contains('modal-edit');
@@ -950,6 +1036,31 @@
     }
     toast(r.error || '保存失败');
     return false;
+  }
+
+  // Save generic custom fields from the edit form (replace-all, empties = delete).
+  async function saveCustomFields(c) {
+    const fields = $$('#fieldsBox > *').map(row => ({
+      key: row.querySelector('.field-key')?.value.trim() || '',
+      value: row.querySelector('.field-val')?.value.trim() || '',
+      scope: row.querySelector('.field-scope')?.value || 'private',
+    })).filter(f => f.key && f.value);
+    await post('contacts.php?action=fields', { uid: c.uid, fields });
+  }
+
+  // Create a yearly recurring reminder event for a date label (RRULE + VALARM).
+  async function remindForDate(label, date, yearly) {
+    const uid = currentContact?.uid;
+    if (!uid || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const rrule = yearly ? 'FREQ=YEARLY' : '';
+    const payload = {
+      title: `${currentContact.name} · ${label}`,
+      starts_at: date + ' 09:00:00', ends_at: date + ' 09:15:00',
+      all_day: 0, rrule, reminder_min: 1440, contact_uids: [uid],
+      location: '', description: `${label} 自动提醒（${date}）`,
+    };
+    const r = await post('events.php?action=create', payload);
+    toast(r.data && r.data.ok ? '已生成提醒日程（提前 1 天）' : '生成失败');
   }
 
   // Collect structured private memo blocks from the drawer
@@ -981,6 +1092,23 @@
 
   function bindDrawer() {
     const c = currentContact;
+    $$('#importantDatesView .id-remind').forEach(b => b.onclick = () => {
+      const d = (c.important_dates || [])[+b.dataset.idx];
+      if (d) remindForDate(d.label, nextOccurrence(d) || d.date, d.repeat === 'yearly');
+    });
+    $$('#drawerBody .detect-adopt').forEach(b => b.onclick = async () => {
+      const d = c.detected_fields || {};
+      const entries = Object.entries(d).flatMap(([k, vals]) => (vals || []).map(v => ({ kind: k, value: v })));
+      const e = entries[+b.dataset.i];
+      if (!e) return;
+      const fields = [...(c.custom_fields || []), { key: DETECT_LABELS[e.kind] || e.kind, value: e.value, scope: 'private' }];
+      const r = await post('contacts.php?action=fields', { uid: c.uid, fields });
+      if (r.ok) {
+        c.custom_fields = fields;
+        toast('已加入自定义字段，备注原文未改动');
+        renderDetail(false);
+      }
+    });
     // entering edit view discards the memo field — guard unsaved memo edits
     $('#editBtn').onclick = () => attemptLeave(() => renderDetail(true));
     if ($('#delContactBtn')) $('#delContactBtn').onclick = deleteCurrentContact;
@@ -2137,9 +2265,10 @@
       const inMonth = dt.getFullYear() === calYear && dt.getMonth() === calMonth;
       const cls = ['cal-cell', inMonth ? '' : 'other', date === today ? 'today' : '', date === calSelected ? 'selected' : ''].filter(Boolean).join(' ');
       const lc = lunarCellLabel(dt.getFullYear(), dt.getMonth(), dt.getDate());
-      const lunarHtml = lc ? `<span class="cal-lunar lk-${lc.kind}" title="${lc.kind === 'festival' ? '节日' : '农历'} ${esc(lc.text)}">${esc(lc.text)}</span>` : '';
+      const lunarHtml = lc ? `<span class="cal-lunar lk-${lc.kind}" title="${esc(lc.kind === 'festival' ? '节日' : '农历')} ${esc(lc.text)}">${esc(lc.text)}</span>` : '';
       const evs = calByDate.get(date) || [];
       const bdays = calBirthByDate.get(date) || [];
+      const dues = (window.__dueItems || []).filter(x => x.date === date);
       const rows = [];
       for (const e of evs) {
         const t = e.all_day ? '全天' : (e._start || e.starts_at).slice(11, 16);
@@ -2147,6 +2276,9 @@
       }
       for (const b of bdays) {
         rows.push(`<div class="cal-ev bday" data-cid="${b.id}" title="${esc(b.name + ' 生日 · ' + b.label)}">🎂 ${esc(b.name)}</div>`);
+      }
+      for (const d of dues) {
+        rows.push(`<div class="cal-ev due${d.kind === 'vehicle' ? ' vehicle' : ''}" data-due="${esc(d.label)}|${esc(d.date)}|${esc(d.repeat || 'once')}" data-cid="${d.id}" title="${esc(d.name + ' · ' + d.label)}">⏰ ${esc(d.label)}</div>`);
       }
       if (lc && lc.kind === 'festival') rows.push(`<div class="cal-ev fest" title="节日 ${esc(lc.text)}">🎊 ${esc(lc.text)}</div>`);
       const shown = rows.slice(0, maxRows).join('');
@@ -2160,9 +2292,11 @@
     $('#calDayTitle').textContent = `${calSelected} 日程`;
     const evs = calByDate.get(calSelected) || [];
     const bdays = calBirthByDate.get(calSelected) || [];
+    const dues = (window.__dueItems || []).filter(x => x.date === calSelected);
     const bdayHtml = bdays.length
       ? `<div class="ce-bdays">🎂 ${bdays.map(b => `<a href="#" class="ce-person" data-cid="${b.id}" title="生日 · ${esc(b.label)}">${esc(b.name)}</a>`).join('、')}</div>`
       : '';
+    const dueHtml = dues.map((x, i) => `<div class="cal-event due-event" data-due="${i}"><div class="ce-top"><b>⏰ ${esc(x.label)}</b><span class="ce-time">${x.kind === 'vehicle' ? '车辆' : '重要日期'}</span></div><div class="ce-meta">${esc(x.name)} · 到期日 ${esc(x.date)}</div><div class="ce-actions"><a href="#" class="ce-remind">生成重复日程</a></div></div>`).join('');
     const listHtml = evs.length ? evs.map(e => {
       const st = e._start || e.starts_at, en = e._end || e.ends_at;
       const time = e.all_day ? '全天' : (e.rrule ? st.slice(11, 16) : st.slice(11, 16) + '–' + en.slice(11, 16));
@@ -2178,7 +2312,13 @@
         <div class="ce-actions"><a href="#" class="ce-edit">编辑</a><a href="#" class="ce-del" style="color:var(--red)">删除</a></div>
       </div>`;
     }).join('') : '<div class="muted">这一天没有日程</div>';
-    $('#calDayList').innerHTML = bdayHtml + listHtml;
+    $('#calDayList').innerHTML = bdayHtml + dueHtml + listHtml;
+    $$('#calDayList .ce-remind').forEach(a => a.onclick = async e => {
+      e.preventDefault();
+      const x = dues[+a.closest('.cal-event').dataset.due];
+      openContact(x.id);
+      setTimeout(() => remindForDate(x.label, x.date, x.repeat === 'yearly'), 200);
+    });
     $$('#calDayList .ce-person[data-cuid]').forEach(a => a.onclick = async e => {
       e.preventDefault();
       try {
@@ -2206,6 +2346,8 @@
         if (add) { e.stopPropagation(); eventModal(null, null, add.dataset.date); return; }
         const bar = e.target.closest('.cal-ev[data-id]');
         if (bar) { e.stopPropagation(); const ev = calEvents.find(x => x.id === +bar.dataset.id); if (ev) eventModal(ev); return; }
+        const due = e.target.closest('.cal-ev.due[data-cid]');
+        if (due) { e.stopPropagation(); openContact(+due.dataset.cid); return; }
         const bday = e.target.closest('.cal-ev[data-cid]');
         if (bday) { e.stopPropagation(); openContact(+bday.dataset.cid); return; }
         const cell = e.target.closest('.cal-cell[data-date]');

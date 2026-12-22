@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS contacts_index (
   visibility ENUM('private','shared') NOT NULL DEFAULT 'private',
   starred TINYINT(1) NOT NULL DEFAULT 0,
   note_meta TEXT,
+  important_dates TEXT DEFAULT NULL,
   full_json MEDIUMTEXT,
   card_etag VARCHAR(64) DEFAULT '',
   card_mtime INT DEFAULT 0,

@@ -16,6 +16,16 @@
 - **移动端**：点日期平滑定位当日列表；左右滑动切月；窄屏隐藏时间前缀并减少行数；跨断点 resize 重排。
 - **速度**：`calByDate` / `calBirthByDate` 每次加载建索引一次，替代 42 次全量 `filter`；生日与日程 API 并行请求且缓存；`#calMonth` 单事件委托替代逐格绑定。
 - 验证：`node --check` 通过；Node 日历算法测试（周起始/5-6 周网格/2-29/农历与闰月/生日映射）与 DOM 渲染冒烟测试全通过。本环境无 PHP/MySQL，未做端到端联调。
+## 2026-12-23
+
+### 联系人和重要日期功能（Issue #3）
+
+- **车辆衍生提醒**：车牌条目新增 `inspection_due` / `insurance_due`（YYYY-MM-DD）。到期前 30 天进首页提醒栏、日历格标记；详情页 ⏰ 一键生成重复日程（RRULE + VALARM，提前 1 天）。为此在 `rrule_normalize()` / `expand_events()` 的白名单加入 `FREQ=YEARLY`；顺手修正 WEEKLY BYDAY 在 `INTERVAL>1` 时周槽锚定到计算周日的问题（改为锚定系列起始周 `k*INTERVAL`）。
+- **NOTE 反向提取**：`detect_note_fields()` 按 `detect_plates_in_text()` 的样板识别身份证/护照号、合同/保单号、微信号，作为候选展示，确认后写入自定义字段，原备注原文不动。`contacts.php get` 同时剔除写回 NOTE 的 `车牌 / 年检 / 保险` 系统行，避免二次写回。
+- **重要日期泛化**：`contact_meta.important_dates` 存 `{label,date,repeat}`，支持每年重复；新增 `contacts.php?action=calendar_meta` 供首页提醒栏与日历格标记共用（生日栏合并为「即将到来的重要日期」）。
+- **通用自定义字段**：新增 `contact_fields(uid,key,value,scope)` + `contacts.php?action=fields`（replace-all），详情页/编辑页可增删，以后加字段只改前端。
+- **基础设施**：迁移脚本 `sql/2026-12-22_contact_dates_fields.sql` + `schema.sql` / `schema_index.sql` 同步；`mirror_update_meta()` / `mirror_refresh_card()` 兼顾新旧列优雅降级；README 补已知坑。
+- **测试**：新增 `tests/expand-events.test.js`（Node 等价实现，11/11 通过：DAILY INTERVAL / WEEKLY BYDAY / COUNT / UNTIL / MONTHLY / 跨年起点 / YEARLY / 边界等）。本环境无 PHP/MySQL 运行时，未做端到端联调；PHP 用 php-parser 校验语法通过。
 
 ## 2026-12-22
 

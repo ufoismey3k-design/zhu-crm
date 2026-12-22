@@ -560,3 +560,26 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .bday-type-btn{padding:7px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--muted);cursor:pointer;font-size:13px;transition:.2s}
 .bday-type-btn:hover{border-color:var(--gold-dim)}
 .bday-type-btn.on{background:rgba(212,175,55,.15);border-color:var(--gold);color:var(--gold2);font-weight:600}
+
+/* ===== calendar lunar labels ===== */
+.cal-cell{min-height:84px}
+.cal-lunar{display:block;font-size:10px;line-height:1.2;margin-top:3px;color:#8a8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-lunar.lk-festival{color:#e8625a;font-weight:600}
+.cal-lunar.lk-jieqi{color:#5fb89a}
+.cal-lunar.lk-month{color:var(--gold-dim)}
+.cal-cell.today .cal-lunar{color:#c9c4d6}
+@media(max-width:900px){.cal-cell{min-height:64px}.cal-lunar{font-size:9px}}
+
+/* ===== important dates / vehicle dues / custom fields ===== */
+.id-remind{border:none;background:transparent;color:var(--gold2);cursor:pointer;font-size:14px;padding:2px 6px;margin-left:auto;border-radius:6px}
+.id-remind:hover{background:rgba(212,175,55,.15)}
+.detect-adopt{border:1px solid var(--gold-dim);background:rgba(212,175,55,.1);color:var(--gold2);border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;margin-left:auto}
+.detect-adopt:hover{background:rgba(212,175,55,.2)}
+.rep-block .rep-head{display:flex;gap:8px;align-items:center}
+.rep-block .rep-head input{flex:1;min-width:0}
+.rep-block .ef-row{margin-top:6px}
+.rep-row[data-kind="dates"] input[type="date"],.rep-row[data-kind="dates"] select,.rep-row[data-kind="fields"] select{max-width:150px}
+.rep-row[data-kind="dates"] .date-label,.rep-row[data-kind="fields"] .field-key,.rep-row[data-kind="fields"] .field-val{flex:1;min-width:0}
+.cal-ev.due{display:block;border-left-color:var(--gold-dim);background:rgba(212,175,55,.1);color:#d8b866}
+.cal-ev.due.vehicle{border-left-color:#e8a13a;background:rgba(232,161,58,.12);color:#e8b978}
+.due-event{border-left:3px solid var(--gold-dim)}
