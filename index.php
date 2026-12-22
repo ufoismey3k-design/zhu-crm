@@ -11,6 +11,12 @@ $logged = !empty($_SESSION['uid']);
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Zhu CRM · 人脉中枢</title>
 <link rel="stylesheet" href="assets/style.css?v=<?= filemtime(__DIR__ . '/assets/style.css') ?>">
+<?php $themeCss = __DIR__ . '/theme/theme.css'; if (is_file($themeCss)): ?>
+<link rel="stylesheet" href="theme/theme.css?v=<?= filemtime($themeCss) ?>">
+<?php endif; ?>
+<?php $themeJs = __DIR__ . '/theme/theme.js'; if (is_file($themeJs)): ?>
+<script src="theme/theme.js?v=<?= filemtime($themeJs) ?>"></script>
+<?php endif; ?>
 </head>
 <body>
 <div class="bg-grid"></div>
@@ -28,7 +34,6 @@ $logged = !empty($_SESSION['uid']);
       <div class="login-err" id="loginErr"></div>
       <button class="btn-gold" type="submit">进入中枢 <span>→</span></button>
     </form>
-    <a class="login-davx" href="/download/DAVx5-4.5.23-ose.apk" download>⬇ 下载手机同步工具 DAVx⁵ (安卓)</a>
     <div class="login-foot">ZHU.GD · PRIVATE NETWORK</div>
   </div>
 </section>
@@ -44,7 +49,6 @@ $logged = !empty($_SESSION['uid']);
       <button class="tab" data-tab="deals">共同资产</button>
       <button class="tab" data-tab="timeline">动态</button>
       <button class="tab" data-tab="calendar">日历日程</button>
-      <a class="tab dl-tab" href="/download/DAVx5-4.5.23-ose.apk" download title="下载 DAVx⁵ 手机同步工具">⬇ DAVx⁵</a>
     </nav>
     <div class="user-box"><span id="userName"></span><button id="settingsBtn" class="icon-btn" title="设置">⚙</button><button id="logoutBtn" class="icon-btn" title="退出">⏻</button></div>
   </header>

@@ -1968,6 +1968,7 @@
   function setTabHtml(tab) {
     if (tab === 'basic') return `
       <p class="muted" style="margin-bottom:12px">改动即时生效，会自动记住你的选择</p>
+      <label class="field"><span>界面主题</span><select id="setTheme"><option value="dark" ${(window.ZhuTheme?.get()||'dark')==='dark'?'selected':''}>暗色 · 黑金</option><option value="light" ${window.ZhuTheme?.get()==='light'?'selected':''}>明亮 · 浅色</option></select></label>
       <label class="field"><span>每页显示</span><select id="setPageSize">${[10,20,50,100,200].map(n => `<option value="${n}" ${prefs.pageSize==n?'selected':''}>${n} 位</option>`).join('')}</select></label>
       <label class="field"><span>联系人排序</span><select id="setSort"><option value="card" ${prefs.sort==='card'?'selected':''}>按导入顺序</option><option value="name" ${prefs.sort==='name'?'selected':''}>按姓名</option><option value="recent" ${prefs.sort==='recent'?'selected':''}>按最近联系（久未联系沉底）</option></select></label>
       <label class="field"><span>默认查看范围</span><select id="setScope"><option value="all" ${prefs.scope==='all'?'selected':''}>全部</option><option value="shared" ${prefs.scope==='shared'?'selected':''}>公客</option><option value="mine" ${prefs.scope==='mine'?'selected':''}>私客</option><option value="starred" ${prefs.scope==='starred'?'selected':''}>星标</option></select></label>
@@ -2000,6 +2001,10 @@
   function bindSettingsTab(tab) {
     if (tab === 'basic') {
       const apply = () => {
+        if (window.ZhuTheme && $('#setTheme')) {
+          const t = window.ZhuTheme.set($('#setTheme').value);
+          prefs.theme = t;
+        }
         prefs.pageSize = +$('#setPageSize').value;
         prefs.sort = $('#setSort').value;
         prefs.scope = $('#setScope').value;
@@ -2013,7 +2018,7 @@
         if (weekStartChanged && typeof loadCalendar === 'function' && $('#calMonth')) loadCalendar();
         toast('设置已生效');
       };
-      ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
+      ['#setTheme','#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
     }
     if (tab === 'password') {
       $('#pwdChange').onclick = async () => {

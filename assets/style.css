@@ -584,7 +584,3 @@ body.avatar-square .cc-avatar,body.avatar-square .d-avatar,body.avatar-square .b
 .cal-ev.due.vehicle{border-left-color:#e8a13a;background:rgba(232,161,58,.12);color:#e8b978}
 .due-event{border-left:3px solid var(--gold-dim)}
 
-/* ===== DAVx5 download links ===== */
-.dl-tab{margin-left:auto;text-decoration:none}
-.login-davx{display:block;margin:14px 0 4px;padding:9px 12px;border:1px dashed var(--gold-dim);border-radius:8px;color:var(--gold2);font-size:12px;text-align:center;text-decoration:none;transition:background .15s}
-.login-davx:hover{background:rgba(212,175,55,.1);text-decoration:none}
