@@ -111,7 +111,7 @@ $logged = !empty($_SESSION['uid']);
   <!-- CALENDAR -->
   <main id="tab-calendar" class="tab-panel">
     <div class="panel-head">
-      <div><h2>日历与日程</h2><p class="muted">日程会同步到手机日历；勾选联系人会自动挂一条跟进记录</p></div>
+      <div><h2>日历与日程</h2><p class="muted">日程与手机日历双向同步；点击日期查看当日安排，悬停日期可快速新建</p></div>
       <button class="btn-ghost" id="addEventBtn">+ 新建日程</button>
     </div>
     <div class="cal-toolbar">

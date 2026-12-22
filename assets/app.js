@@ -10,9 +10,13 @@
   let network = null;
   let page = 1, pageSize = 50;
   // calendar state
+  const localYmd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   let calYear = new Date().getFullYear(), calMonth = new Date().getMonth(); // month 0-11
-  let calSelected = new Date().toISOString().slice(0, 10);
+  let calSelected = localYmd(new Date());
   let calEvents = [];
+  let calByDate = new Map();       // date -> sorted events, built once per load
+  let calBirths = null;            // cached birthdays API items
+  let calBirthByDate = new Map();  // date -> [{id,name,label}]
 
   // ---------- preferences (localStorage, instant apply) ----------
   const PREFS_KEY = 'zhu_crm_prefs';
@@ -286,8 +290,8 @@
   async function loadBirthdays() {
     const bar = $('#birthBar');
     if (!bar) return;
-    const r = await api('contacts.php?action=birthdays');
-    const all = (r.data && r.data.items) || [];
+    const all = calBirths || (await api('contacts.php?action=birthdays')).data?.items || [];
+    calBirths = all;
     const today = new Date(); today.setHours(0,0,0,0);
     const items = [];
     for (const b of all) {
@@ -1878,7 +1882,7 @@
         savePrefs();
         applyPrefs();
         page = 1; loadContacts();
-        if (weekStartChanged && typeof renderCalendar === 'function' && $('#calMonth')) renderCalendar();
+        if (weekStartChanged && typeof loadCalendar === 'function' && $('#calMonth')) loadCalendar();
         toast('设置已生效');
       };
       ['#setPageSize','#setSort','#setScope','#setDensity','#setAvatar','#setWeekStart'].forEach(s => $(s).onchange = apply);
@@ -2036,13 +2040,73 @@
     return r;
   }
 
+  // Grid range includes leading/trailing days so adjacent-month cells show events too.
+  function calGridRange() {
+    const ws = +(prefs.weekStart ?? 0); // 0 = Sunday, 1 = Monday
+    const firstDow = new Date(calYear, calMonth, 1).getDay();
+    const offset = (firstDow - ws + 7) % 7;
+    const days = new Date(calYear, calMonth + 1, 0).getDate();
+    const fill = (7 - (offset + days) % 7) % 7;
+    const first = new Date(calYear, calMonth, 1 - offset);
+    const last = new Date(calYear, calMonth, days + fill);
+    return { ws, offset, days, fill, first, count: offset + days + fill, from: localYmd(first), to: localYmd(last) };
+  }
+
+  // Solar date of one birthday occurrence in a given year (lunar + leap aware).
+  function birthdayInYear(b, y) {
+    if (b.type === 'lunar') {
+      const mm = String(b.lunar || '').match(/^(\d{1,2})-(\d{1,2})(闰)?$/);
+      if (!mm) return null;
+      const mo = +mm[1], da = +mm[2];
+      let lu = null;
+      try { lu = Lunar.fromYmd(y, mm[3] ? -mo : mo, da); } catch(e) {}
+      if (!lu && mm[3]) { try { lu = Lunar.fromYmd(y, mo, da); } catch(e2) {} }
+      return lu ? lu.getSolar().toYmd() : null;
+    }
+    const mm = String(b.solar || '').match(/(?:^|-)(\d{1,2})-(\d{1,2})$/);
+    if (!mm) return null;
+    const mo = +mm[1], da = +mm[2];
+    if (mo < 1 || mo > 12) return null;
+    const dim = new Date(y, mo, 0).getDate();
+    return `${y}-${pad2(mo)}-${pad2(Math.min(da, dim))}`;
+  }
+
+  function buildBirthMap(from, to) {
+    const map = new Map();
+    if (!calBirths || !calBirths.length) return map;
+    const y1 = +from.slice(0, 4), y2 = +to.slice(0, 4);
+    for (const b of calBirths) for (let y = y1; y <= y2; y++) {
+      const date = birthdayInYear(b, y);
+      if (!date || date < from || date > to) continue;
+      if (!map.has(date)) map.set(date, []);
+      map.get(date).push({ id: b.id, name: b.name, label: b.type === 'lunar' ? lunarBdayText(b.lunar) : b.solar });
+    }
+    return map;
+  }
+
   async function loadCalendar() {
-    const first = ymd(calYear, calMonth, 1);
-    const last = ymd(calYear, calMonth, new Date(calYear, calMonth + 1, 0).getDate());
-    const { ok, data } = await api(`events.php?action=list&from=${first}&to=${last}`);
-    if (!ok) return;
-    calEvents = data.items || [];
-    calNames = data.names || {};
+    const g = calGridRange();
+    const birthReq = calBirths ? Promise.resolve({ ok: true, data: { items: calBirths } })
+                               : api('contacts.php?action=birthdays');
+    const [evRes, bRes] = await Promise.all([
+      api(`events.php?action=list&from=${g.from}&to=${g.to}`), birthReq
+    ]);
+    if (!evRes.ok) return;
+    if (bRes.ok) calBirths = (bRes.data && bRes.data.items) || [];
+    calEvents = evRes.data.items || [];
+    calNames = evRes.data.names || {};
+    // Index once per load; renderCalendar/dayList then do O(1) lookups instead of scanning all events 42 times.
+    calByDate = new Map();
+    for (const e of calEvents) {
+      const k = evDate(e);
+      if (!calByDate.has(k)) calByDate.set(k, []);
+      calByDate.get(k).push(e);
+    }
+    for (const arr of calByDate.values()) {
+      arr.sort((a, b) => (a.all_day ? 0 : 1) - (b.all_day ? 0 : 1) ||
+        (a._start || a.starts_at).localeCompare(b._start || b.starts_at));
+    }
+    calBirthByDate = buildBirthMap(g.from, g.to);
     renderCalendar();
     renderDayList();
   }
@@ -2062,37 +2126,44 @@
   }
   function renderCalendar() {
     $('#calTitle').textContent = `${calYear} 年 ${calMonth + 1} 月`;
-    const ws = +(prefs.weekStart ?? 0); // 0 = Sunday, 1 = Monday
-    const firstDow = new Date(calYear, calMonth, 1).getDay();
-    const offset = (firstDow - ws + 7) % 7;
-    const days = new Date(calYear, calMonth + 1, 0).getDate();
-    const prevDays = new Date(calYear, calMonth, 0).getDate();
-    const today = new Date().toISOString().slice(0, 10);
-    const cells = [];
+    const g = calGridRange();
+    const today = localYmd(new Date());
     const dowNames = ['日','一','二','三','四','五','六'];
-    const ordered = Array.from({length: 7}, (_, i) => dowNames[(ws + i) % 7]);
-    for (const d of ordered) cells.push(`<div class="cal-dow">${d}</div>`);
-    for (let i = 0; i < offset; i++) cells.push(`<div class="cal-cell other">${prevDays - offset + 1 + i}</div>`);
-    for (let d = 1; d <= days; d++) {
-      const date = ymd(calYear, calMonth, d);
-      const evs = calEvents.filter(e => evDate(e) === date);
-      const cls = [date === today ? 'today' : '', date === calSelected ? 'selected' : ''].filter(Boolean).join(' ');
-      const marks = evs.slice(0, 3).map(e => `<span class="cal-mark${e.rrule ? ' rec' : ''}" title="${esc(e.title)}${e.rrule ? '（重复）' : ''}"></span>`).join('');
-      const lc = lunarCellLabel(calYear, calMonth, d);
-      const lunarHtml = lc ? `<span class="cal-lunar lk-${lc.kind}" title="农历 ${esc(lc.text)}">${esc(lc.text)}</span>` : '';
-      cells.push(`<div class="cal-cell ${cls}" data-date="${date}"><span class="cal-num">${d}</span>${lunarHtml}${marks}${evs.length > 3 ? `<span class="cal-more">+${evs.length-3}</span>` : ''}</div>`);
+    const cells = Array.from({length: 7}, (_, i) => `<div class="cal-dow">${dowNames[(g.ws + i) % 7]}</div>`);
+    const maxRows = window.matchMedia('(max-width:900px)').matches ? 2 : 3;
+    for (let i = 0; i < g.count; i++) {
+      const dt = new Date(g.first.getFullYear(), g.first.getMonth(), g.first.getDate() + i);
+      const date = localYmd(dt);
+      const inMonth = dt.getFullYear() === calYear && dt.getMonth() === calMonth;
+      const cls = ['cal-cell', inMonth ? '' : 'other', date === today ? 'today' : '', date === calSelected ? 'selected' : ''].filter(Boolean).join(' ');
+      const lc = lunarCellLabel(dt.getFullYear(), dt.getMonth(), dt.getDate());
+      const lunarHtml = lc ? `<span class="cal-lunar lk-${lc.kind}" title="${lc.kind === 'festival' ? '节日' : '农历'} ${esc(lc.text)}">${esc(lc.text)}</span>` : '';
+      const evs = calByDate.get(date) || [];
+      const bdays = calBirthByDate.get(date) || [];
+      const rows = [];
+      for (const e of evs) {
+        const t = e.all_day ? '全天' : (e._start || e.starts_at).slice(11, 16);
+        rows.push(`<div class="cal-ev${e.rrule ? ' rec' : ''}${e.all_day ? ' allday' : ''}" data-id="${e.id}" title="${esc(t + ' ' + e.title + (e.location ? ' · ' + e.location : ''))}"><span class="cal-ev-t">${t}</span><span class="cal-ev-x">${esc(e.title)}</span></div>`);
+      }
+      for (const b of bdays) {
+        rows.push(`<div class="cal-ev bday" data-cid="${b.id}" title="${esc(b.name + ' 生日 · ' + b.label)}">🎂 ${esc(b.name)}</div>`);
+      }
+      if (lc && lc.kind === 'festival') rows.push(`<div class="cal-ev fest" title="节日 ${esc(lc.text)}">🎊 ${esc(lc.text)}</div>`);
+      const shown = rows.slice(0, maxRows).join('');
+      const more = rows.length > maxRows ? `<span class="cal-more">+${rows.length - maxRows}</span>` : '';
+      cells.push(`<div class="${cls}" data-date="${date}"><div class="cal-head"><span class="cal-num">${dt.getDate()}</span>${lunarHtml}</div><button type="button" class="cal-add" data-date="${date}" title="在这天新建日程">+</button><div class="cal-evs">${shown}${more}</div></div>`);
     }
-    const total = offset + days;
-    const fill = (7 - total % 7) % 7;
-    for (let i = 1; i <= fill; i++) cells.push(`<div class="cal-cell other">${i}</div>`);
     $('#calMonth').innerHTML = cells.join('');
-    $$('#calMonth .cal-cell[data-date]').forEach(c => c.onclick = () => { calSelected = c.dataset.date; renderCalendar(); renderDayList(); });
   }
 
   function renderDayList() {
     $('#calDayTitle').textContent = `${calSelected} 日程`;
-    const evs = calEvents.filter(e => evDate(e) === calSelected);
-    $('#calDayList').innerHTML = evs.length ? evs.map(e => {
+    const evs = calByDate.get(calSelected) || [];
+    const bdays = calBirthByDate.get(calSelected) || [];
+    const bdayHtml = bdays.length
+      ? `<div class="ce-bdays">🎂 ${bdays.map(b => `<a href="#" class="ce-person" data-cid="${b.id}" title="生日 · ${esc(b.label)}">${esc(b.name)}</a>`).join('、')}</div>`
+      : '';
+    const listHtml = evs.length ? evs.map(e => {
       const st = e._start || e.starts_at, en = e._end || e.ends_at;
       const time = e.all_day ? '全天' : (e.rrule ? st.slice(11, 16) : st.slice(11, 16) + '–' + en.slice(11, 16));
       const names = (e.contact_uids || '').split(',').filter(Boolean).map(u => ({ uid: u, name: calNames[u] || u.slice(0, 6) }));
@@ -2107,7 +2178,8 @@
         <div class="ce-actions"><a href="#" class="ce-edit">编辑</a><a href="#" class="ce-del" style="color:var(--red)">删除</a></div>
       </div>`;
     }).join('') : '<div class="muted">这一天没有日程</div>';
-    $$('#calDayList .ce-person').forEach(a => a.onclick = async e => {
+    $('#calDayList').innerHTML = bdayHtml + listHtml;
+    $$('#calDayList .ce-person[data-cuid]').forEach(a => a.onclick = async e => {
       e.preventDefault();
       try {
         const { ok, data } = await api('contacts.php?action=find&uid=' + encodeURIComponent(a.dataset.cuid));
@@ -2115,6 +2187,7 @@
         else toast('联系人已不在通讯录');
       } catch (_) { toast('打开失败'); }
     });
+    $$('#calDayList .ce-person[data-cid]').forEach(a => a.onclick = e => { e.preventDefault(); openContact(+a.dataset.cid); });
     $$('#calDayList .ce-edit').forEach(a => a.onclick = e => { e.preventDefault(); eventModal(calEvents.find(x => x.id === +a.closest('.cal-event').dataset.id)); });
     $$('#calDayList .ce-del').forEach(a => a.onclick = async e => {
       e.preventDefault();
@@ -2125,20 +2198,64 @@
   }
 
   function bindCalendarControls() {
+    const month = $('#calMonth');
+    if (month) {
+      // One delegated handler covers hover "+", event bars, birthday chips and date cells.
+      month.onclick = e => {
+        const add = e.target.closest('.cal-add');
+        if (add) { e.stopPropagation(); eventModal(null, null, add.dataset.date); return; }
+        const bar = e.target.closest('.cal-ev[data-id]');
+        if (bar) { e.stopPropagation(); const ev = calEvents.find(x => x.id === +bar.dataset.id); if (ev) eventModal(ev); return; }
+        const bday = e.target.closest('.cal-ev[data-cid]');
+        if (bday) { e.stopPropagation(); openContact(+bday.dataset.cid); return; }
+        const cell = e.target.closest('.cal-cell[data-date]');
+        if (!cell) return;
+        const date = cell.dataset.date;
+        const [y, m] = date.split('-').map(Number);
+        if (y !== calYear || m - 1 !== calMonth) { calYear = y; calMonth = m - 1; calSelected = date; loadCalendar(); }
+        else { calSelected = date; renderCalendar(); renderDayList(); }
+        if (window.matchMedia('(max-width:900px)').matches) {
+          setTimeout(() => { const s = $('#calDayList'); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 30);
+        }
+      };
+      // Swipe left/right to switch months on touch screens.
+      let ts = null;
+      month.addEventListener('touchstart', e => {
+        if (e.touches.length === 1) ts = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }, { passive: true });
+      month.addEventListener('touchend', e => {
+        if (!ts || !e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - ts.x, dy = e.changedTouches[0].clientY - ts.y;
+        ts = null;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          const btn = $(dx < 0 ? '#calNext' : '#calPrev');
+          if (btn) btn.click();
+        }
+      }, { passive: true });
+    }
     if ($('#calPrev')) $('#calPrev').onclick = () => { calMonth--; if (calMonth < 0) { calMonth = 11; calYear--; } loadCalendar(); };
     if ($('#calNext')) $('#calNext').onclick = () => { calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } loadCalendar(); };
     if ($('#calToday')) $('#calToday').onclick = () => {
-      const n = new Date(); calYear = n.getFullYear(); calMonth = n.getMonth(); calSelected = n.toISOString().slice(0, 10); loadCalendar();
+      const n = new Date(); calYear = n.getFullYear(); calMonth = n.getMonth(); calSelected = localYmd(n); loadCalendar();
     };
     if ($('#addEventBtn')) $('#addEventBtn').onclick = () => eventModal(null);
+    let rz = null, wasMobile = window.matchMedia('(max-width:900px)').matches;
+    window.addEventListener('resize', () => {
+      clearTimeout(rz);
+      rz = setTimeout(() => {
+        const isMobile = window.matchMedia('(max-width:900px)').matches;
+        if (isMobile !== wasMobile && $('#calMonth')) { wasMobile = isMobile; renderCalendar(); }
+      }, 150);
+    });
   }
 
   // event editor modal — templates + smart defaults + all-day + grouped + delete
-  async function eventModal(ev, preUid) {
+  async function eventModal(ev, preUid, dateOverride) {
     const isEdit = !!ev;
     const title = isEdit ? '编辑日程' : '新建日程';
-    const start = ev ? ev.starts_at : calSelected + ' 09:00';
-    const end = ev ? ev.ends_at : calSelected + ' 10:00';
+    const baseDate = dateOverride || calSelected;
+    const start = ev ? ev.starts_at : baseDate + ' 09:00';
+    const end = ev ? ev.ends_at : baseDate + ' 10:00';
     const uids = isEdit ? (ev.contact_uids || '').split(',').filter(Boolean) : (preUid ? [preUid] : []);
     // Fill names for any uid the calendar cache doesn't know (e.g. "为 TA 建日程"
     // from a detail page — that contact may not appear in any event this month).
