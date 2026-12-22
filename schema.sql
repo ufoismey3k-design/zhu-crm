@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS contact_meta (
   bday_type ENUM('solar','lunar') NOT NULL DEFAULT 'solar',
   lunar_bday VARCHAR(20) DEFAULT NULL,
   plates TEXT DEFAULT NULL,
+  important_dates TEXT DEFAULT NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (owner_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -165,4 +166,18 @@ CREATE TABLE IF NOT EXISTS event_contacts (
   INDEX idx_uid_owner (uid, owner_id),
   INDEX idx_owner (owner_id),
   FOREIGN KEY (event_id) REFERENCES events_index(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 通用自定义字段：新增业务字段只改前端，不再 ALTER contact_meta（键按 uid 唯一）
+CREATE TABLE IF NOT EXISTS contact_fields (
+  uid VARCHAR(64) NOT NULL,
+  owner_id INT NOT NULL,
+  field_key VARCHAR(64) NOT NULL,
+  value TEXT DEFAULT NULL,
+  scope ENUM('private','shared') NOT NULL DEFAULT 'private',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (uid, field_key),
+  INDEX idx_owner (owner_id),
+  INDEX idx_key (field_key),
+  FOREIGN KEY (owner_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

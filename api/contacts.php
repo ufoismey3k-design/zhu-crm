@@ -39,9 +39,81 @@ function decode_plates(?string $raw): array {
         if (!is_array($p)) continue;
         $plate = trim((string)($p['plate'] ?? ''));
         if ($plate === '') continue;
-        $out[] = ['plate' => mb_substr(normalize_plate($plate), 0, 32), 'note' => mb_substr((string)($p['note'] ?? ''), 0, 64)];
+        $due = fn($k) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($p[$k] ?? '')) ? (string)$p[$k] : '';
+        $out[] = [
+            'plate' => mb_substr(normalize_plate($plate), 0, 32),
+            'note'  => mb_substr((string)($p['note'] ?? ''), 0, 64),
+            'inspection_due' => $due('inspection_due'),
+            'insurance_due'  => $due('insurance_due'),
+        ];
     }
     return $out;
+}
+
+// Normalize important dates: JSON array of {label,date,repeat( yearly|once )}.
+function decode_important_dates(?string $raw): array {
+    $d = json_decode((string)$raw, true);
+    if (!is_array($d)) return [];
+    $out = [];
+    foreach ($d as $x) {
+        if (!is_array($x)) continue;
+        $label = trim((string)($x['label'] ?? ''));
+        $date  = trim((string)($x['date'] ?? ''));
+        if ($label === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) continue;
+        $out[] = [
+            'label'  => mb_substr($label, 0, 40),
+            'date'   => $date,
+            'repeat' => (($x['repeat'] ?? 'once') === 'yearly') ? 'yearly' : 'once',
+        ];
+    }
+    return $out;
+}
+
+// Detect common structured identifiers inside NOTE (身份证/护照/合同号/保单号/微信号)
+// — mirrors detect_plates_in_text(): candidates are surfaced, original NOTE is never
+// overwritten. Nothing is auto-written to vCard or meta; the user confirms in the UI.
+function detect_note_fields(string $text): array {
+    $patterns = [
+        'idcard'   => '/(?<![0-9A-Za-z])([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx])(?![0-9A-Za-z])/',
+        'passport' => '/(?<![A-Za-z0-9])([EGPDS][A-Z]?\d{6,9})(?![A-Za-z0-9])/',
+        'contract' => '/(?:合同(?:号|编号)?|保单(?:号|编号)?)[:：]?\s*([A-Za-z0-9\-]{5,32})/u',
+        'wechat'   => '/(?:微信(?:号)?|WeChat(?:\s*ID)?)[:：]?\s*([A-Za-z][\w-]{5,19})(?![\w-])/iu',
+    ];
+    $out = [];
+    foreach ($patterns as $key => $re) {
+        if (preg_match_all($re, $text, $ms)) {
+            foreach ($ms[1] as $v) {
+                $v = trim($v);
+                if ($v !== '' && !in_array($v, $out[$key] ?? [], true)) $out[$key][] = $v;
+            }
+        }
+    }
+    return $out;
+}
+
+// Normalize generic custom fields: array of {key,value,scope}; known keys are capped.
+function decode_contact_fields(array $rows): array {
+    $out = [];
+    foreach ($rows as $r) {
+        $k = trim((string)($r['field_key'] ?? ''));
+        if ($k === '') continue;
+        $out[] = [
+            'key'   => mb_substr($k, 0, 64),
+            'value' => (string)($r['value'] ?? ''),
+            'scope' => (($r['scope'] ?? 'private') === 'shared') ? 'shared' : 'private',
+        ];
+    }
+    return $out;
+}
+
+// Array-input variants used by the meta POST handler (payload is already decoded).
+function decode_plates_array($raw): array {
+    if (is_string($raw)) $raw = json_decode($raw, true);
+    return is_array($raw) ? decode_plates(json_encode($raw, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) : [];
+}
+function decode_important_dates_array($raw): array {
+    if (is_string($raw)) $raw = json_decode($raw, true);
+    return is_array($raw) ? decode_important_dates(json_encode($raw, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) : [];
 }
 
 // Normalize private memo: JSON array of {label,text}, or legacy plain text -> one block
@@ -258,6 +330,39 @@ if ($action === 'birthdays') {
     json_out(['items' => $items]);
 }
 
+// GET banner/calendar metadata for upcoming important dates and vehicle due dates.
+// Returns the next occurrence (YYYY-MM-DD) for each item; the client decides
+// the "within N days" window and draws the calendar-cell marks.
+if ($action === 'calendar_meta') {
+    $today = date('Y-m-d');
+    $st = db()->prepare('SELECT i.card_id, i.name, m.plates, m.important_dates
+                         FROM contacts_index i LEFT JOIN contact_meta m ON m.uid=i.uid
+                         WHERE i.owner_id=?');
+    $st->execute([(int)$u['id']]);
+    $rows = [];
+    foreach ($st as $r) {
+        $items = [];
+        foreach (decode_important_dates($r['important_dates'] ?? null) as $d) {
+            $next = $d['date'];
+            if ($d['repeat'] === 'yearly') {
+                $md = substr($d['date'], 4);
+                $next = substr($today, 0, 4) . $md;
+                if ($next < $today) $next = ((int)substr($today, 0, 4) + 1) . $md;
+            }
+            if ($next >= $today) $items[] = ['label' => $d['label'], 'date' => $next, 'kind' => 'important', 'repeat' => $d['repeat']];
+        }
+        foreach (decode_plates($r['plates'] ?? null) as $p) {
+            foreach (['inspection_due' => '年检', 'insurance_due' => '保险'] as $col => $label) {
+                if (!empty($p[$col]) && $p[$col] >= $today) {
+                    $items[] = ['label' => $p['plate'] . ' ' . $label, 'date' => $p[$col], 'kind' => 'vehicle', 'repeat' => 'yearly'];
+                }
+            }
+        }
+        if ($items) $rows[] = ['id' => (int)$r['card_id'], 'name' => $r['name'], 'items' => $items];
+    }
+    json_out(['items' => $rows]);
+}
+
 // GET find contact id by uid (tiny payload) — lets the calendar jump to a
 // contact's detail page without loading the whole list.
 if ($action === 'find') {
@@ -340,11 +445,18 @@ if ($action === 'get') {
     $c['bday_type']  = $m['bday_type'] ?? 'solar';
     $c['lunar_bday'] = $m['lunar_bday'] ?? '';
     $c['plates'] = decode_plates($m['plates'] ?? null);
+    $c['important_dates'] = decode_important_dates($m['important_dates'] ?? null);
+    $fs = db()->prepare('SELECT field_key, value, scope FROM contact_fields WHERE uid=? ORDER BY field_key');
+    $fs->execute([$c['uid']]);
+    $c['custom_fields'] = decode_contact_fields($fs->fetchAll());
     $noteRaw = (string)($c['note'] ?? '');
     // vCard NOTE carries plates for phone sync; strip those system-written lines
     // so the editor shows only the real memo (avoids re-appending on next save).
     $lines = preg_split('/\r?\n/', $noteRaw);
-    $kept = array_values(array_filter($lines, fn($ln) => strpos(trim($ln), '车牌 ') !== 0));
+    $kept = array_values(array_filter($lines, function ($ln) {
+        $t = trim($ln);
+        return strpos($t, '车牌 ') !== 0 && strpos($t, '年检 ') !== 0 && strpos($t, '保险 ') !== 0;
+    }));
     $noteUserPart = implode("\n", $kept);
     // Reverse-sync: detect bare plates typed into NOTE (e.g. on the phone) and
     // merge them into the structured plate list. Original note text is preserved.
@@ -356,6 +468,9 @@ if ($action === 'get') {
         }
     }
     $c['note'] = $noteUserPart; // editor sees pure memo; original note text is never overwritten on save
+    // Reverse-extracted identifiers from NOTE are surfaced for review only —
+    // the memo text is left untouched and nothing is persisted automatically.
+    $c['detected_fields'] = detect_note_fields($noteUserPart);
 
     $st = db()->prepare('SELECT i.*, u.displayname AS author FROM interactions i JOIN users u ON u.id=i.author_id WHERE i.uid=? ORDER BY i.happened_at DESC');
     $st->execute([$c['uid']]);
@@ -404,11 +519,18 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
     // Lunar birthday lives in contact_meta (NOT in vCard BDAY) so phone sync is untouched.
     $hasBday = array_key_exists('bday_type', $in);
+    // Persistent web-only structured data (plates/important dates/custom fields).
+    // Only touch these columns when the caller actually sends them, so partial
+    // updates (star toggle, memo save, birthday save) never wipe existing data.
+    $hasPlates = array_key_exists('plates', $in);
+    $hasDates  = array_key_exists('important_dates', $in);
+    $platesJson = $hasPlates ? (($x = decode_plates_array($in['plates'])) ? json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null) : null;
+    $datesJson  = $hasDates  ? (($x = decode_important_dates_array($in['important_dates'])) ? json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null) : null;
     $bdayType = in_array($in['bday_type'] ?? '', ['solar', 'lunar'], true) ? $in['bday_type'] : 'solar';
     $lunarBday = trim((string)($in['lunar_bday'] ?? ''));
     if ($lunarBday !== '' && !preg_match('/^\d{1,2}-\d{1,2}$/', $lunarBday)) $lunarBday = '';
-    if ($noteBlocks === null && !$hasBday) {
-        // partial update (e.g. star toggle only) — keep existing note/note_blocks/bday
+    if ($noteBlocks === null && !$hasBday && !$hasPlates && !$hasDates) {
+        // partial update (e.g. star toggle only) — keep existing note/note_blocks/bday/structured data
         $st = db()->prepare('INSERT INTO contact_meta (uid, owner_id, visibility, starred) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE starred=VALUES(starred)');
         $st->execute([$uid, $u['id'], $vis, $star]);
     } else {
@@ -426,6 +548,16 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $params[] = $bdayType; $params[] = $lunarBday ?: null;
             $upd[] = 'bday_type=VALUES(bday_type)'; $upd[] = 'lunar_bday=VALUES(lunar_bday)';
         }
+        if ($hasPlates) {
+            $cols .= ', plates'; $vals .= ',?';
+            $params[] = $platesJson;
+            $upd[] = 'plates=VALUES(plates)';
+        }
+        if ($hasDates) {
+            $cols .= ', important_dates'; $vals .= ',?';
+            $params[] = $datesJson;
+            $upd[] = 'important_dates=VALUES(important_dates)';
+        }
         $st = db()->prepare("INSERT INTO contact_meta ($cols) VALUES ($vals) ON DUPLICATE KEY UPDATE " . implode(', ', $upd));
         $st->execute($params);
     }
@@ -433,4 +565,30 @@ if ($action === 'meta' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     // Star is web-only: OPPO/DAVx5 don't carry star state in vCard, so we do
     // NOT write it to the card. It only drives the web 置顶栏.
     json_out(['ok' => true]);
+}
+
+// POST replace generic custom fields for one contact (uid + scoped key/value pairs).
+if ($action === 'fields' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $in = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+    $uid = (string)($in['uid'] ?? '');
+    if ($uid === '') json_out(['error' => 'uid required'], 400);
+    $os = db()->prepare('SELECT owner_id FROM contacts_index WHERE uid=?');
+    $os->execute([$uid]);
+    if ((int)$os->fetchColumn() !== (int)$u['id']) json_out(['error' => 'not found'], 404);
+    $st = db()->prepare('DELETE FROM contact_fields WHERE uid=?');
+    $st->execute([$uid]);
+    $ins = db()->prepare('INSERT INTO contact_fields (uid, owner_id, field_key, value, scope) VALUES (?,?,?,?,?)
+                          ON DUPLICATE KEY UPDATE value=VALUES(value), scope=VALUES(scope)');
+    $n = 0;
+    foreach (($in['fields'] ?? []) as $f) {
+        if (!is_array($f)) continue;
+        $k = trim((string)($f['key'] ?? ''));
+        if ($k === '') continue;
+        $v = trim((string)($f['value'] ?? ''));
+        if ($v === '') continue; // empty value = remove
+        $scope = (($f['scope'] ?? 'private') === 'shared') ? 'shared' : 'private';
+        $ins->execute([$uid, $u['id'], mb_substr($k, 0, 64), mb_substr($v, 0, 500), $scope]);
+        $n++;
+    }
+    json_out(['ok' => true, 'saved' => $n]);
 }

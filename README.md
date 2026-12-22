@@ -41,6 +41,12 @@
 ### 共同资产
 - 记录联系人与事件共享的资产信息
 
+### 重要日期与车辆提醒
+- 联系人可挂「重要日期」（结婚纪念日 / 合同到期 / 保修截止…），支持每年重复；首页提醒栏显示未来 30 天，日历格同步标记
+- 车牌条目可加年检 / 保险到期日；到期同样进首页与日历，点详情页 ⏰ 一键生成重复日程（RRULE + VALARM，提前 1 天）
+- 备注里的身份证 / 护照 / 合同号 / 保单号 / 微信号可自动识别为候选，确认后写入自定义字段，原备注不改动
+- 通用自定义字段 `contact_fields(uid, key, value, scope)`：以后加字段只改前端，不用再 `ALTER TABLE`
+
 ### 日历与日程
 - 复用 Baikal 的 CalDAV 日历（`calendars` / `calendarobjects`），写入标准 iCalendar（`VEVENT` + `VALARM` 提醒 + `ATTENDEE` 关联联系人）
 - 网页月历网格（有日程的点标记、今日高亮）+ 右侧当日日程列表，上月/下月/今天切换
@@ -119,8 +125,9 @@ zhu-crm/
    mysql zhu_crm < schema_index.sql
    mysql zhu_crm < sql/2026-12-17_rrule.sql
    mysql zhu_crm < sql/2026-12-22_event_contacts.sql   # 日程-联系人关联表 + 历史回填
+   mysql zhu_crm < sql/2026-12-22_contact_dates_fields.sql  # 重要日期/自定义字段/镜像列
    ```
-   老库升级只需执行最后两条增量脚本（幂等，可重复执行）。
+   老库升级只需执行最后三条增量脚本（幂等，可重复执行）。
 4. 把 `api/`、`assets/`、`index.php` 放到站点根目录（如 `/var/www/crm`），nginx 指向该目录并配好 PHP-FPM
 5. 定时任务：
    ```cron
@@ -136,6 +143,10 @@ zhu-crm/
 - **DELETE 请求的 body** 要读 `php://input`，并兼容 `$_GET['id']`；`events.php` 的 `list/get` 分支要加 `$method === 'GET'` 判断，否则 DELETE 会先命中 `list`。
 - 静态资源用 `?v=filemtime()` 破浏览器缓存。
 - 圆形时钟表盘要用独立容器（`#tpMask` / `#tpBox`），不能复用 modalBox（会覆盖日程表单）。
+- **重要日期 / 自定义字段要跑迁移**：`contact_meta.important_dates`、`contacts_index.important_dates`、`contact_fields` 三处缺一不可。代码在未迁移时做了优雅降级（不报错，但首页提醒栏和自定义字段不工作），升级后务必执行 `sql/2026-12-22_contact_dates_fields.sql`。
+- **车牌到期日写回 NOTE 的前缀**：`save.php` 写 `车牌 X（备注） 年检 YYYY-MM-DD 保险 YYYY-MM-DD`，`contacts.php get` 按行首 `车牌 ` / `年检 ` / `保险 ` 识别并剔除，避免把系统行当用户备注二次写回。改前缀时两边要同步。
+- **RRULE 展开有回归测试**：`node tests/expand-events.test.js`（Node 等价实现，11/11）。改 `expand_events()` 时必须同步更新测试里的移植版本，否则测试会失真；WEEKLY BYDAY 的周槽要锚定到系列起始周（`k * INTERVAL` 周），不能锚定到计算出的周日。
+- **FREQ=YEARLY** 已在 `rrule_normalize()` / `expand_events()` 白名单里；一键年度提醒靠它，删掉会导致年度日程被当普通日程只出现一次。
 
 ## 文档
 

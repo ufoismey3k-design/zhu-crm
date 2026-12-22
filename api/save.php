@@ -147,7 +147,10 @@ foreach (($in['plates'] ?? []) as $p) {
     $plate = trim((string)($p['plate'] ?? ''));
     if ($plate === '') continue;
     $pnote = trim((string)($p['note'] ?? ''));
-    $plateLines[] = '车牌 ' . $plate . ($pnote !== '' ? '（' . $pnote . '）' : '');
+    $dues = [];
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($p['inspection_due'] ?? ''))) $dues[] = '年检 ' . $p['inspection_due'];
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($p['insurance_due'] ?? ''))) $dues[] = '保险 ' . $p['insurance_due'];
+    $plateLines[] = '车牌 ' . $plate . ($pnote !== '' ? '（' . $pnote . '）' : '') . ($dues ? ' ' . implode(' ', $dues) : '');
 }
 if ($plateLines) {
     $noteText = $noteText !== '' ? $noteText . "\n" . implode("\n", $plateLines) : implode("\n", $plateLines);
@@ -201,9 +204,12 @@ if (array_key_exists('plates', $in)) {
         if (!is_array($p)) continue;
         $plate = trim((string)($p['plate'] ?? ''));
         if ($plate === '') continue;
+        $due = fn($k) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($p[$k] ?? '')) ? (string)$p[$k] : '';
         $cleanPlates[] = [
-            'plate' => mb_substr($plate, 0, 32),
-            'note'  => mb_substr(trim((string)($p['note'] ?? '')), 0, 64),
+            'plate'          => mb_substr($plate, 0, 32),
+            'note'           => mb_substr(trim((string)($p['note'] ?? '')), 0, 64),
+            'inspection_due' => $due('inspection_due'),
+            'insurance_due'  => $due('insurance_due'),
         ];
     }
     $platesJson = $cleanPlates ? json_encode($cleanPlates, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null;

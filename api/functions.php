@@ -260,20 +260,26 @@ function vcard_to_contact(array $card, int $id): array {
 
 /** Refresh only CRM-meta columns of one mirror row (visibility/star/note). */
 function mirror_update_meta(string $uid): void {
-    $st = db()->prepare('SELECT visibility, starred, note FROM contact_meta WHERE uid=?');
+    // important_dates may not exist before migration — degrade gracefully.
+    try { $hasDates = (bool)db()->query("SHOW COLUMNS FROM contact_meta LIKE 'important_dates'")->fetch(); }
+    catch (Throwable $e) { $hasDates = false; }
+    $sel = $hasDates ? 'SELECT visibility, starred, note, important_dates FROM contact_meta WHERE uid=?' : 'SELECT visibility, starred, note FROM contact_meta WHERE uid=?';
+    $st = db()->prepare($sel);
     $st->execute([$uid]);
     $m = $st->fetch();
-    db()->prepare('UPDATE contacts_index SET visibility=?, starred=?, note_meta=? WHERE uid=?')
-        ->execute([
-            $m['visibility'] ?? 'private',
-            $m ? (int)$m['starred'] : 0,
-            $m['note'] ?? null,
-            $uid,
-        ]);
+    if ($hasDates) {
+        db()->prepare('UPDATE contacts_index SET visibility=?, starred=?, note_meta=?, important_dates=? WHERE uid=?')
+            ->execute([$m['visibility'] ?? 'private', $m ? (int)$m['starred'] : 0, $m['note'] ?? null, $m['important_dates'] ?? null, $uid]);
+    } else {
+        db()->prepare('UPDATE contacts_index SET visibility=?, starred=?, note_meta=? WHERE uid=?')
+            ->execute([$m['visibility'] ?? 'private', $m ? (int)$m['starred'] : 0, $m['note'] ?? null, $uid]);
+    }
 }
 
 /** Re-parse one Baikal card and upsert its full mirror row. Returns uid or ''. */
 function mirror_refresh_card(int $cardId): string {
+    try { $hasDates = (bool)db()->query("SHOW COLUMNS FROM contact_meta LIKE 'important_dates'")->fetch(); }
+    catch (Throwable $e) { $hasDates = false; }
     $st = db('baikal')->prepare('SELECT id, addressbookid, carddata, etag, lastmodified FROM cards WHERE id=?');
     $st->execute([$cardId]);
     $row = $st->fetch();
@@ -296,7 +302,7 @@ function mirror_refresh_card(int $cardId): string {
     // Star is web-only (OPPO/DAVx5 don't transmit star state in vCard).
     // Do NOT overwrite contact_meta.starred from the card here.
 
-    $mm = db()->prepare('SELECT visibility, starred, note FROM contact_meta WHERE uid=?');
+    $mm = db()->prepare('SELECT visibility, starred, note' . ($hasDates ? ', important_dates' : '') . ' FROM contact_meta WHERE uid=?');
     $mm->execute([$uid]);
     $m = $mm->fetch();
 
@@ -317,12 +323,24 @@ function mirror_refresh_card(int $cardId): string {
     ];
     $exists = db()->prepare('SELECT 1 FROM contacts_index WHERE uid=?');
     $exists->execute([$uid]);
+    try { $hasIdxDates = (bool)db()->query("SHOW COLUMNS FROM contacts_index LIKE 'important_dates'")->fetch(); }
+    catch (Throwable $e) { $hasIdxDates = false; }
     if ($exists->fetchColumn()) {
-        db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, full_json=?, card_etag=?, card_mtime=?, content_fp=?, synced_at=NOW() WHERE uid=?')
-            ->execute([...$vals, $uid]);
+        if ($hasIdxDates) {
+            db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, important_dates=?, full_json=?, card_etag=?, card_mtime=?, content_fp=?, synced_at=NOW() WHERE uid=?')
+                ->execute([...$vals, $m['important_dates'] ?? null, $uid]);
+        } else {
+            db()->prepare('UPDATE contacts_index SET card_id=?, name=?, name_initial=?, org=?, title=?, first_phone=?, search_blob=?, categories=?, visibility=?, starred=?, note_meta=?, full_json=?, card_etag=?, card_mtime=?, content_fp=?, synced_at=NOW() WHERE uid=?')
+                ->execute([...$vals, $uid]);
+        }
     } else {
-        db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime, content_fp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1)]);
+        if ($hasIdxDates) {
+            db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, important_dates, full_json, card_etag, card_mtime, content_fp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1, 11), $m['important_dates'] ?? null, ...array_slice($vals, 12)]);
+        } else {
+            db()->prepare('INSERT INTO contacts_index (uid, card_id, owner_id, name, name_initial, org, title, first_phone, search_blob, categories, visibility, starred, note_meta, full_json, card_etag, card_mtime, content_fp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$uid, $cardId, $ownerId, ...array_slice($vals, 1)]);
+        }
     }
     return $uid;
 }

@@ -97,7 +97,7 @@ function rrule_normalize(string $r): string {
         $k = trim($k); $v = trim($v);
         if (in_array($k, ['FREQ', 'INTERVAL', 'COUNT', 'BYDAY', 'UNTIL'], true) && $v !== '') $p[$k] = $v;
     }
-    if (!isset($p['FREQ']) || !in_array($p['FREQ'], ['DAILY', 'WEEKLY', 'MONTHLY'], true)) return '';
+    if (!isset($p['FREQ']) || !in_array($p['FREQ'], ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)) return '';
     if (isset($p['COUNT'])) $p['COUNT'] = (string)max(1, (int)$p['COUNT']);
     if (isset($p['INTERVAL'])) { $p['INTERVAL'] = (string)max(1, (int)$p['INTERVAL']); if ($p['INTERVAL'] === '1') unset($p['INTERVAL']); }
     $out = ['FREQ=' . $p['FREQ']];
@@ -129,7 +129,7 @@ function expand_events(array $items, string $from, string $to): array {
         $p = [];
         foreach (explode(';', $rule) as $kv) { $x = explode('=', $kv, 2); if (count($x) === 2) $p[$x[0]] = $x[1]; }
         $freq = $p['FREQ'] ?? '';
-        if (!in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY'], true)) { $out[] = $e; continue; }
+        if (!in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)) { $out[] = $e; continue; }
         $interval = max(1, (int)($p['INTERVAL'] ?? 1));
         $count = isset($p['COUNT']) ? (int)$p['COUNT'] : null;
         $byday = isset($p['BYDAY']) ? array_values(array_filter(array_map(fn($d) => $dowMap[$d] ?? -1, explode(',', $p['BYDAY'])), fn($d) => $d >= 0)) : [];
@@ -153,6 +153,9 @@ function expand_events(array $items, string $from, string $to): array {
                 $k0 = max(0, (int)floor(($tFrom - $startDay) / 86400 / $interval) - 1);
             } elseif ($freq === 'WEEKLY') {
                 $k0 = max(0, (int)floor(($tFrom - $startDay) / (86400 * 7 * $interval)) - 1);
+            } elseif ($freq === 'YEARLY') {
+                $years = (int)date('Y', $tFrom) - (int)date('Y', $startDay);
+                $k0 = max(0, (int)floor($years / $interval) - 1);
             } else {
                 $months = ((int)date('Y', $tFrom) - (int)date('Y', $startDay)) * 12
                         + (int)date('m', $tFrom) - (int)date('m', $startDay);
@@ -164,6 +167,13 @@ function expand_events(array $items, string $from, string $to): array {
         for ($k = $k0; $k < $k0 + 5000; $k++) {
             if ($freq === 'DAILY') $day = strtotime('+' . ($k * $interval) . ' days', $startDay);
             elseif ($freq === 'WEEKLY') $day = strtotime('+' . ($k * 7 * $interval) . ' days', $startDay);
+            elseif ($freq === 'YEARLY') {
+                $day = strtotime('+' . ($k * $interval) . ' years', $startDay);
+                if ((int)date('m', $day) !== (int)date('m', $startDay) || (int)date('j', $day) !== (int)date('j', $startDay)) {
+                    if ($day - $dur > $tTo) break;
+                    continue; // e.g. Feb 29 in a non-leap year
+                }
+            }
             else {
                 $day = strtotime('+' . ($k * $interval) . ' months', $startDay);
                 // skip months where the original day-of-month doesn't exist
@@ -176,12 +186,14 @@ function expand_events(array $items, string $from, string $to): array {
             if ($day < $startDay) continue;
 
             if ($freq === 'WEEKLY' && $byday) {
-                $weekStart = strtotime('-' . (int)date('w', $day) . ' days', $day);
+                // Anchor week slots to the series start's week (not to $day's Sunday):
+                // otherwise INTERVAL>1 or an off-anchor start day shifts the slots.
+                $seriesWeekStart = strtotime('-' . (int)date('w', $startDay) . ' days', $startDay);
                 $hits = [];
-                foreach ($byday as $dw) $hits[] = strtotime('+' . $dw . ' days', $weekStart) + $timeOfDay;
+                foreach ($byday as $dw) $hits[] = strtotime('+' . ($k * $interval * 7 + $dw) . ' days', $seriesWeekStart) + $timeOfDay;
                 sort($hits);
                 foreach ($hits as $h) {
-                    if ($h < $startDay) continue;
+                    if ($h < $s0) continue;
                     $n++;
                     if ($count !== null && $n > $count) break 2;
                     if ($until !== null && $h > $until) break 2;
