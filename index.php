@@ -28,6 +28,7 @@ $logged = !empty($_SESSION['uid']);
       <div class="login-err" id="loginErr"></div>
       <button class="btn-gold" type="submit">进入中枢 <span>→</span></button>
     </form>
+    <a class="login-davx" href="/download/DAVx5-4.5.23-ose.apk" download>⬇ 下载手机同步工具 DAVx⁵ (安卓)</a>
     <div class="login-foot">ZHU.GD · PRIVATE NETWORK</div>
   </div>
 </section>
@@ -43,6 +44,7 @@ $logged = !empty($_SESSION['uid']);
       <button class="tab" data-tab="deals">共同资产</button>
       <button class="tab" data-tab="timeline">动态</button>
       <button class="tab" data-tab="calendar">日历日程</button>
+      <a class="tab dl-tab" href="/download/DAVx5-4.5.23-ose.apk" download title="下载 DAVx⁵ 手机同步工具">⬇ DAVx⁵</a>
     </nav>
     <div class="user-box"><span id="userName"></span><button id="settingsBtn" class="icon-btn" title="设置">⚙</button><button id="logoutBtn" class="icon-btn" title="退出">⏻</button></div>
   </header>
